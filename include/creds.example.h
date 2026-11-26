@@ -34,6 +34,4 @@
 #define NOTIF_API_TOKEN ""
 // #define NOTIF_BASE_URL "https://notif.mattediworks.com"
 
-// NightMare namespace id (empty = legacy, no namespace); NM_TOPIC_ROOT is the MQTT topic root used once a namespace is set.
-// #define NM_NAMESPACE ""
-// #define NM_TOPIC_ROOT "nm"
+// NM_NAMESPACE / NM_TOPIC_ROOT do not belong in creds.h: set them in include/NightMareConfig.h (or with -D), because the library reads them where creds.h is not included.

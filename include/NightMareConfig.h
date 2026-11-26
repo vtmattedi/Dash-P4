@@ -14,6 +14,13 @@
 #define NM_FIRMWARE_VERSION VERSION
 #endif
 
+// NightMare namespace of this installation (docs/architecture/namespaces.md in the library). It has
+// to be defined here or with -D, not in creds.h: the library reads it in a file that never includes
+// creds.h. NM_TOPIC_ROOT keeps its default "nm". `NAMESPACE <id>` overrides it at runtime.
+#ifndef NM_NAMESPACE
+#define NM_NAMESPACE "home"
+#endif
+
 #pragma region "Services"
 
 #define NM_ENABLE_SETTINGS 1
