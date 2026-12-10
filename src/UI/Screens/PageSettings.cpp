@@ -15,6 +15,7 @@
 #include "UI/Bind.h"
 #include "UI/Modal.h"
 #include "UI/Rest.h"
+#include "UI/ScreenPass.h"
 #include "UI/Ui.h"
 #include "UI/Theme.h"
 #include "UI/EspNowSetup.h"
@@ -318,6 +319,8 @@ void onOutput(lv_event_t *)
 void onBoardTest(lv_event_t *) { BoardTest_create(lv_layer_top()); }
 
 void onRestNow(lv_event_t *) { Rest_now(); }
+// Self-healing cycle for panel ghosts: runs until the screen is touched (no time limit).
+void onHeal(lv_event_t *) { ScreenPass_start(0); }
 
 // The FPS / render-time readout: for judging smoothness by number instead of by eye.
 void onPerf(lv_event_t *e)
@@ -464,6 +467,7 @@ lv_obj_t *PageSettings_create(lv_obj_t *parent)
     lv_label_set_text(g_restAfterValue, buf);
     lv_obj_t *restRow = Theme_row(display, lv_pct(100), 56);
     buttonIn(restRow, "Rest now", 180, onRestNow);
+    buttonIn(restRow, "Heal screen", 180, onHeal, Tone::Accent);
     buttonIn(restRow, Ui_perfShown() ? "Hide FPS" : "Show FPS", 180, onPerf);
 
 

@@ -18,7 +18,8 @@
 //
 // Each state topic is one whole section, so a message replaces what the panel had; there is nothing to merge. The panel
 // trusts the numbers as current only while the status says "online"; in any other state they are the last known ones and
-// every view says so. The first instance seen is the one followed.
+// every view says so. Keep the selected instance while it is online. Otherwise, follow an online instance when one
+// is available. Each instance keeps its own state because status and state can arrive in either order.
 //
 // Subscribe to kStackportStatusFilter and kStackportStateFilter, and give every message to Stackport_handle(). LVGL task
 // only (the same task that drains the network inbox).
@@ -76,8 +77,8 @@ struct SpSummary
     size_t paused = 0; // paused or not deployed
 };
 
-/// Handle a message if it belongs to the tracker. Returns true when it did (whether or not it parsed).
-bool Stackport_handle(const NetMessage &message);
+/// Return true for Stackport messages. Set update=false to consume live messages during simulation.
+bool Stackport_handle(const NetMessage &message, bool update = true);
 
 /// "no link", "connecting", "online", "stale", "offline".
 const char *Stackport_linkText(SpLink link);

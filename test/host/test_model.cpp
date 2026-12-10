@@ -137,9 +137,26 @@ static void testStackport()
     CHECK(Stackport_handle(msg("stackport/sp-1/status", "")));
     CHECK(Stackport_link() == SpLink::None);
 
-    // Another instance is ignored once one is followed.
+    Stackport_reset();
+
+    // The broker can deliver a retired instance first, and state can precede status.
+    CHECK(Stackport_handle(msg("stackport/sp-1/status", R"({"state":"offline","reason":"bridge_disconnected"})")));
+    CHECK(Stackport_handle(msg("stackport/sp-1/state/alerts", R"([{"id":"old-alert","severity":"critical"}])")));
+    CHECK(Stackport_instance() == "sp-1" && Stackport_alerts().size() == 1);
+    const uint32_t offlineRevision = Stackport_revision();
+    CHECK(Stackport_handle(msg("stackport/sp-2/state/host", R"({"cpuPercent":42})")));
+    CHECK(Stackport_revision() == offlineRevision && !Stackport_host().valid);
     CHECK(Stackport_handle(msg("stackport/sp-2/status", R"({"state":"online"})")));
-    CHECK(Stackport_link() == SpLink::None && Stackport_instance() == "sp-1");
+    CHECK(Stackport_instance() == "sp-2" && Stackport_live() && Stackport_revision() != offlineRevision);
+    CHECK(Stackport_host().valid && Stackport_host().cpuPercent == 42 && Stackport_alerts().empty());
+
+    // Keep the current online instance, then fail over to an already known online instance.
+    const uint32_t liveRevision = Stackport_revision();
+    CHECK(Stackport_handle(msg("stackport/sp-1/status", R"({"state":"online"})")));
+    CHECK(Stackport_instance() == "sp-2" && Stackport_revision() == liveRevision);
+    CHECK(Stackport_handle(msg("stackport/sp-2/status", R"({"state":"stale"})")));
+    CHECK(Stackport_instance() == "sp-1" && Stackport_live() && Stackport_revision() != liveRevision);
+    CHECK(!Stackport_host().valid && Stackport_alerts().size() == 1);
     Stackport_reset();
 }
 
@@ -182,6 +199,8 @@ static void testStackportSim()
     CHECK(Stackport_actions().empty());
 
     CHECK(StackportSim_start("offline") && Stackport_link() == SpLink::Offline && Stackport_hasData());
+    CHECK(Stackport_handle(msg("stackport/sp-1/status", R"({"state":"online"})"), !StackportSim_active()));
+    CHECK(Stackport_instance() == "sim" && Stackport_link() == SpLink::Offline);
     CHECK(StackportSim_start("warn") && Stackport_alerts().size() == 2 && Stackport_summary().down == 0);
     StackportSim_stop();
     CHECK(!StackportSim_active() && !Stackport_hasData() && Stackport_instance().empty());

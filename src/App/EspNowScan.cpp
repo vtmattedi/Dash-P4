@@ -56,7 +56,7 @@ void onFrame(const uint8_t src[6], int rssi, int channel, const uint8_t *payload
             NightMare::Frame frame;
             memset(&frame, 0, sizeof(frame));
             memcpy(&frame, payload, len);
-            if (frame.header.type <= static_cast<uint8_t>(NightMare::FrameType::ERROR) &&
+            if (frame.header.type <= static_cast<uint8_t>(NightMare::FrameType::FORWARD) &&
                 frame.header.length + NightMare::FrameHeaderSize == static_cast<size_t>(len))
             {
                 peer->lastType = frame.header.type;
@@ -120,6 +120,7 @@ std::string EspNowScan_macText(const uint8_t mac[6])
 const char *EspNowScan_typeName(int type)
 {
     static const char *const names[] = {"beacon", "connect", "challenge", "auth", "connack", "disconnect", "ping",
-                                        "pong", "subscribe", "unsubscribe", "message", "last will", "ack", "error"};
-    return type >= 0 && type < 14 ? names[type] : "other";
+                                        "pong", "subscribe", "unsubscribe", "message", "last will", "ack", "error",
+                                        "forward"};
+    return type >= 0 && static_cast<size_t>(type) < sizeof(names) / sizeof(names[0]) ? names[type] : "other";
 }

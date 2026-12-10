@@ -1,21 +1,34 @@
 #include "Stackport.h"
 
 #include <algorithm>
+#include <map>
 #include <string.h>
 
 #include <ArduinoJson.h>
 
 namespace
 {
-std::string g_instance;
-std::string g_reason, g_snapshotAt;
-SpLink g_link = SpLink::None;
-SpHost g_host;
-std::vector<SpProject> g_projects;
-std::vector<SpAction> g_actions;
-std::vector<SpAlert> g_alerts;
-bool g_hasData = false;
+struct Instance
+{
+    std::string reason, snapshotAt;
+    SpLink link = SpLink::None;
+    SpHost host;
+    std::vector<SpProject> projects;
+    std::vector<SpAction> actions;
+    std::vector<SpAlert> alerts;
+    bool hasData = false;
+};
+
+// Status and state are separate MQTT subscriptions and can arrive in either order.
+std::map<std::string, Instance> g_instances;
+auto g_selected = g_instances.end();
 uint32_t g_revision = 0;
+
+const Instance &selected()
+{
+    static const Instance empty;
+    return g_selected == g_instances.end() ? empty : g_selected->second;
+}
 
 // "stackport/<instance>/<rest>": the instance and what follows it, or false.
 bool split(const char *topic, std::string &instance, std::string &rest)
@@ -62,7 +75,7 @@ int severityRank(const std::string &severity)
     return severity == "critical" ? 0 : severity == "warning" ? 1 : 2;
 }
 
-void parseStatus(const char *payload, size_t length)
+bool parseStatus(Instance &instance, const char *payload, size_t length)
 {
     SpLink link = SpLink::None;
     std::string reason, snapshotAt;
@@ -80,16 +93,17 @@ void parseStatus(const char *payload, size_t length)
             snapshotAt = text(doc["snapshotAt"], 40);
         }
     }
-    if (link != g_link || reason != g_reason || snapshotAt != g_snapshotAt)
+    if (link == instance.link && reason == instance.reason && snapshotAt == instance.snapshotAt)
     {
-        g_link = link;
-        g_reason = reason;
-        g_snapshotAt = snapshotAt;
-        ++g_revision;
+        return false;
     }
+    instance.link = link;
+    instance.reason = std::move(reason);
+    instance.snapshotAt = std::move(snapshotAt);
+    return true;
 }
 
-void parseHost(JsonVariantConst v)
+SpHost parseHost(JsonVariantConst v)
 {
     SpHost host;
     if (v.is<JsonObjectConst>())
@@ -104,10 +118,10 @@ void parseHost(JsonVariantConst v)
         host.netRxBps = number(v["netRxBps"], 0);
         host.netTxBps = number(v["netTxBps"], 0);
     }
-    g_host = host;
+    return host;
 }
 
-void parseProjects(JsonVariantConst v)
+std::vector<SpProject> parseProjects(JsonVariantConst v)
 {
     std::vector<SpProject> out;
     for (JsonVariantConst row : v.as<JsonArrayConst>())
@@ -143,10 +157,10 @@ void parseProjects(JsonVariantConst v)
         const int ra = stateRank(a.state), rb = stateRank(b.state);
         return ra != rb ? ra < rb : a.name < b.name;
     });
-    g_projects = std::move(out);
+    return out;
 }
 
-void parseActions(JsonVariantConst v)
+std::vector<SpAction> parseActions(JsonVariantConst v)
 {
     std::vector<SpAction> out;
     for (JsonVariantConst row : v.as<JsonArrayConst>())
@@ -159,10 +173,10 @@ void parseActions(JsonVariantConst v)
         a.progress = whole(row["progress"], -1);
         out.push_back(std::move(a));
     }
-    g_actions = std::move(out);
+    return out;
 }
 
-void parseAlerts(JsonVariantConst v)
+std::vector<SpAlert> parseAlerts(JsonVariantConst v)
 {
     std::vector<SpAlert> out;
     for (JsonVariantConst row : v.as<JsonArrayConst>())
@@ -183,65 +197,87 @@ void parseAlerts(JsonVariantConst v)
     std::stable_sort(out.begin(), out.end(), [](const SpAlert &a, const SpAlert &b) {
         return severityRank(a.severity) < severityRank(b.severity);
     });
-    g_alerts = std::move(out);
+    return out;
 }
 
-void parseState(const std::string &section, const char *payload, size_t length)
+bool parseState(Instance &instance, const std::string &section, const char *payload, size_t length)
 {
     // A zero-length retained message clears the topic: the section is empty, not unknown.
     JsonDocument doc;
     if (length > 0 && deserializeJson(doc, payload, length))
     {
-        return; // malformed: keep what we had
+        return false; // malformed: keep what we had
     }
     JsonVariantConst v = doc.as<JsonVariantConst>();
     if (section == "host")
     {
-        parseHost(v);
+        instance.host = parseHost(v);
     }
     else if (section == "projects")
     {
-        parseProjects(v);
+        instance.projects = parseProjects(v);
     }
     else if (section == "actions")
     {
-        parseActions(v);
+        instance.actions = parseActions(v);
     }
     else if (section == "alerts")
     {
-        parseAlerts(v);
+        instance.alerts = parseAlerts(v);
     }
     else
     {
-        return;
+        return false;
     }
-    g_hasData = true;
-    ++g_revision;
+    instance.hasData = true;
+    return true;
 }
 } // namespace
 
-bool Stackport_handle(const NetMessage &message)
+bool Stackport_handle(const NetMessage &message, bool update)
 {
     std::string instance, rest;
     if (!split(message.topic, instance, rest))
     {
         return false;
     }
-    if (g_instance.empty())
+    if (!update)
     {
-        g_instance = instance;
+        return true;
     }
-    else if (instance != g_instance)
+
+    const auto [entry, inserted] = g_instances.try_emplace(std::move(instance));
+    const char *payload = reinterpret_cast<const char *>(message.payload);
+    const bool changed = rest == "status" ? parseStatus(entry->second, payload, message.length)
+                         : rest.compare(0, 6, "state/") == 0
+                               && parseState(entry->second, rest.substr(6), payload, message.length);
+    if (!changed)
     {
-        return true; // another Stackport: ours since the first one is not mixed with it
+        if (inserted)
+        {
+            g_instances.erase(entry);
+        }
+        return true;
     }
-    if (rest == "status")
+
+    const auto previous = g_selected;
+    if (g_selected == g_instances.end())
     {
-        parseStatus(reinterpret_cast<const char *>(message.payload), message.length);
+        g_selected = entry;
     }
-    else if (rest.compare(0, 6, "state/") == 0)
+    if (g_selected->second.link != SpLink::Online)
     {
-        parseState(rest.substr(6), reinterpret_cast<const char *>(message.payload), message.length);
+        const auto online = std::find_if(g_instances.begin(), g_instances.end(), [](const auto &item) {
+            return item.second.link == SpLink::Online;
+        });
+        if (online != g_instances.end())
+        {
+            g_selected = online;
+        }
+    }
+    if (g_selected != previous || g_selected == entry)
+    {
+        ++g_revision;
     }
     return true;
 }
@@ -263,21 +299,25 @@ const char *Stackport_linkText(SpLink link)
     }
 }
 
-SpLink Stackport_link() { return g_link; }
-const std::string &Stackport_reason() { return g_reason; }
-const std::string &Stackport_snapshotAt() { return g_snapshotAt; }
-const std::string &Stackport_instance() { return g_instance; }
-bool Stackport_hasData() { return g_hasData; }
-bool Stackport_live() { return g_link == SpLink::Online; }
-const SpHost &Stackport_host() { return g_host; }
-const std::vector<SpProject> &Stackport_projects() { return g_projects; }
-const std::vector<SpAction> &Stackport_actions() { return g_actions; }
-const std::vector<SpAlert> &Stackport_alerts() { return g_alerts; }
+SpLink Stackport_link() { return selected().link; }
+const std::string &Stackport_reason() { return selected().reason; }
+const std::string &Stackport_snapshotAt() { return selected().snapshotAt; }
+const std::string &Stackport_instance()
+{
+    static const std::string empty;
+    return g_selected == g_instances.end() ? empty : g_selected->first;
+}
+bool Stackport_hasData() { return selected().hasData; }
+bool Stackport_live() { return Stackport_link() == SpLink::Online; }
+const SpHost &Stackport_host() { return selected().host; }
+const std::vector<SpProject> &Stackport_projects() { return selected().projects; }
+const std::vector<SpAction> &Stackport_actions() { return selected().actions; }
+const std::vector<SpAlert> &Stackport_alerts() { return selected().alerts; }
 
 SpSummary Stackport_summary()
 {
     SpSummary s;
-    for (const SpProject &p : g_projects)
+    for (const SpProject &p : Stackport_projects())
     {
         if (p.state == "paused" || p.state == "not-deployed")
         {
@@ -305,14 +345,7 @@ uint32_t Stackport_revision() { return g_revision; }
 
 void Stackport_reset()
 {
-    g_instance.clear();
-    g_reason.clear();
-    g_snapshotAt.clear();
-    g_link = SpLink::None;
-    g_host = SpHost();
-    g_projects.clear();
-    g_actions.clear();
-    g_alerts.clear();
-    g_hasData = false;
+    g_instances.clear();
+    g_selected = g_instances.end();
     ++g_revision;
 }

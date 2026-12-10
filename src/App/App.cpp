@@ -24,6 +24,7 @@
 #include "Feed.h"
 #include "Link/LinkServer.h"
 #include "UI/Rest.h"
+#include "UI/ScreenPass.h"
 #include "UI/Ui.h"
 #include "FeedSync.h"
 #include "Bindings.h"
@@ -51,7 +52,7 @@ uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 void onMessage(const NetMessage &message)
 {
     Tap_record(message); // the raw tail sees everything, including what Mqttp consumes
-    if (Mqttp_handleMessage(message) || Stackport_handle(message))
+    if (Mqttp_handleMessage(message) || Stackport_handle(message, !StackportSim_active()))
     {
         return;
     }
@@ -287,58 +288,22 @@ static NightMareResults resolveAppCommand(const NightMareMessage &message)
 
     if (message.command == "SCREENPASS")
     {
-        // Panel recovery for faint edge/column ghosts (image sticking): full-screen solid colours cycled every 2 s on the
-        // system layer, above everything; any touch or SCREENPASS STOP ends it. Same recovery that cleared the ghosts in
-        // .local/findings.md section 16 (about half an hour). Optional argument: minutes (default 30).
-        static lv_obj_t *cover = nullptr;
-        static lv_timer_t *timer = nullptr;
-        static int step = 0, remaining = 0;
+        // Panel recovery for faint edge/column ghosts (image sticking), the same cycle as Settings > Display > Heal screen:
+        // full-screen solid colours every 2 s on the system layer; any touch or SCREENPASS STOP ends it. Optional
+        // argument: minutes (default 30; 0 runs until touched). See .local/findings.md section 16.
         if (!board_lvgl_lock(1000))
         {
             return answer(false, "LVGL busy");
         }
-        auto stop = []()
-        {
-            if (timer)
-            {
-                lv_timer_delete(timer);
-                timer = nullptr;
-            }
-            if (cover)
-            {
-                lv_obj_delete(cover);
-                cover = nullptr;
-            }
-        };
         std::string out;
         if (message.subcommand == "STOP")
         {
-            stop();
+            ScreenPass_stop();
             out = "screen pass stopped";
         }
         else
         {
-            stop();
-            const int minutes = message.argc >= 1 ? atoi(message.args[0].c_str()) : 30;
-            remaining = (minutes > 0 ? minutes : 30) * 30; // ticks of 2 s
-            step = 0;
-            cover = lv_obj_create(lv_layer_sys());
-            lv_obj_remove_style_all(cover);
-            lv_obj_set_size(cover, LV_PCT(100), LV_PCT(100));
-            lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
-            lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(cover, [](lv_event_t *) { /* touch ends it */
-                                    if (timer) { lv_timer_delete(timer); timer = nullptr; }
-                                    if (cover) { lv_obj_delete_async(cover); cover = nullptr; } },
-                                LV_EVENT_CLICKED, nullptr);
-            timer = lv_timer_create([](lv_timer_t *)
-                                    {
-                static const uint32_t kColours[] = {0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF, 0x000000};
-                if (!cover) return;
-                lv_obj_set_style_bg_color(cover, lv_color_hex(kColours[step++ % 5]), 0);
-                if (--remaining <= 0) { lv_timer_delete(timer); timer = nullptr; lv_obj_delete_async(cover); cover = nullptr; } },
-                                    2000, nullptr);
-            lv_timer_ready(timer);
+            ScreenPass_start(message.argc >= 1 ? atoi(message.args[0].c_str()) : 30);
             out = "screen pass running; touch the screen or SCREENPASS STOP to end it";
         }
         board_lvgl_unlock();
