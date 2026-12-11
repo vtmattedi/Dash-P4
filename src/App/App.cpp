@@ -23,6 +23,7 @@
 #include "SysMon.h"
 #include "Feed.h"
 #include "Link/LinkServer.h"
+#include "UI/Modal.h"
 #include "UI/Rest.h"
 #include "UI/ScreenPass.h"
 #include "UI/Ui.h"
@@ -35,6 +36,7 @@
 #include "Ota.h"
 #include "Prefs.h"
 #include "Stackport.h"
+#include "Notifications.h"
 #include "VacuumClient.h"
 #include "StackportSim.h"
 #include "Registry.h"
@@ -628,6 +630,13 @@ static void housekeepingTimer(lv_timer_t *)
         AcClient_mirrorToRegistry();
         LightControl_mirrorToRegistry();
         VacuumClient_mirrorToRegistry();
+        std::string vacuumName, vacuumProblem;
+        if (VacuumClient_takeProblem(vacuumName, vacuumProblem))
+        {
+            Rest_wake();
+            Modal_message(vacuumName + " needs a hand", vacuumProblem, Tone::Warn);
+            Notify(NotifySeverity::Warn, "vacuum", vacuumName, vacuumProblem);
+        }
     }
 }
 

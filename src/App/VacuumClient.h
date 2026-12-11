@@ -12,6 +12,9 @@
 //   vacuum:charging   bool    sensor  on the dock and charging (absent while the robot reports no dock state)
 //   vacuum:scenes     string  sensor  JSON array of the saved routines it can run (only with controls on)
 //   vacuum:go_vacuum  action  {"scene": "<name>"} optional; no argument cleans everything
+//   vacuum:rooms      string  sensor  JSON [{"id": 3, "name": "..."}] of the rooms on its map (only with controls on)
+//   vacuum:go_rooms   action  {"rooms": "[3, 9]", "mode": "vacuum" | "mop" | "both"}
+//   vacuum:problem    string  sensor  "none", or a sentence saying what a person should do about it
 //   vacuum:go_home    action
 //   vacuum:stop       action
 //
@@ -41,6 +44,12 @@ enum class VacuumPhase : uint8_t
     Unknown    // a state word this panel does not know
 };
 
+struct VacuumRoom
+{
+    int id;
+    std::string name;
+};
+
 struct VacuumView
 {
     VacuumPhase phase = VacuumPhase::Unbound;
@@ -52,6 +61,8 @@ struct VacuumView
     bool controls = false; // the device declares the vacuum actions
     bool asking = false;   // a command was sent and the state has not answered yet
     std::vector<std::string> scenes;
+    std::vector<VacuumRoom> rooms;
+    std::string problem; // what is wrong, in a sentence; empty when nothing is
 };
 
 constexpr uint32_t kVacuumAskMs = 20000;
@@ -71,3 +82,8 @@ VacuumView VacuumClient_view();
 bool VacuumClient_clean(const std::string &scene = std::string());
 bool VacuumClient_stop();
 bool VacuumClient_goHome();
+/// Clean these rooms; `mode` is "vacuum", "mop" or "both".
+bool VacuumClient_cleanRooms(const std::vector<int> &rooms, const char *mode);
+
+/// True once each time the robot reports a new problem, with its name and the sentence.
+bool VacuumClient_takeProblem(std::string &name, std::string &text);

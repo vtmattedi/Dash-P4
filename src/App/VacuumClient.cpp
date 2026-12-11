@@ -20,12 +20,16 @@ const char *const ResScenes = "vacuum:scenes";
 const char *const ActClean = "vacuum:go_vacuum";
 const char *const ActHome = "vacuum:go_home";
 const char *const ActStop = "vacuum:stop";
+const char *const ResRooms = "vacuum:rooms";
+const char *const ResProblem = "vacuum:problem";
+const char *const ActRooms = "vacuum:go_rooms";
 
 // Strings are written by the library's network task and read by the LVGL task. A std::string read while another task
 // assigns it can tear, so the two string resources are copied out in their update handler (which runs on the writing
 // task) into copies guarded by this mutex. The numbers are single aligned loads, as in AcClient.
 std::mutex g_mutex;
-std::string g_state, g_scenes;
+std::string g_state, g_scenes, g_rooms, g_problem;
+std::string g_toldProblem; // the problem already announced; LVGL task only
 
 void onState(NetValue<std::string> &, const std::string &value)
 {
@@ -39,11 +43,25 @@ void onScenes(NetValue<std::string> &, const std::string &value)
     g_scenes = value;
 }
 
+void onRooms(NetValue<std::string> &, const std::string &value)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_rooms = value;
+}
+
+void onProblem(NetValue<std::string> &, const std::string &value)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_problem = value;
+}
+
 // Static storage: the resource manager keeps non-owning pointers for the life of the panel.
 RemoteSensor<std::string> vacState{ResState};
 RemoteSensor<int32_t> vacBattery{ResBattery};
 RemoteSensor<bool> vacCharging{ResCharging};
 RemoteSensor<std::string> vacScenes{ResScenes};
+RemoteSensor<std::string> vacRooms{ResRooms};
+RemoteSensor<std::string> vacProblem{ResProblem};
 
 const ActionArgMetadata CleanArgs[] = {
     {"scene", NetValueType::STRING, false},
@@ -51,6 +69,11 @@ const ActionArgMetadata CleanArgs[] = {
 RemoteAction vacClean(ActClean, CleanArgs);
 RemoteAction vacHome(ActHome);
 RemoteAction vacStop(ActStop);
+const ActionArgMetadata RoomArgs[] = {
+    {"rooms", NetValueType::STRING, true},
+    {"mode", NetValueType::STRING, false},
+};
+RemoteAction vacRoomClean(ActRooms, RoomArgs);
 
 std::string g_appliedDevice;
 bool g_applied = false;
@@ -123,6 +146,19 @@ bool answered(const std::string &state)
     }
 }
 
+std::string copyRooms()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_rooms;
+}
+
+// "none" is the device saying all is well.
+std::string copyProblem()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_problem == "none" ? std::string() : g_problem;
+}
+
 bool controlsDeclared(const Device *device)
 {
     return device != nullptr && std::find(device->types.begin(), device->types.end(), "vacuum") != device->types.end();
@@ -151,6 +187,11 @@ void VacuumClient_begin()
 {
     vacState.onUpdate = onState;
     vacScenes.onUpdate = onScenes;
+    vacRooms.onUpdate = onRooms;
+    vacProblem.onUpdate = onProblem;
+    gResourcesManager.bindResource(&vacRooms);
+    gResourcesManager.bindResource(&vacProblem);
+    gResourcesManager.bindResource(&vacRoomClean);
     gResourcesManager.bindResource(&vacState);
     gResourcesManager.bindResource(&vacBattery);
     gResourcesManager.bindResource(&vacCharging);
@@ -174,7 +215,13 @@ void VacuumClient_applyBindings()
         std::lock_guard<std::mutex> lock(g_mutex);
         g_state.clear();
         g_scenes.clear();
+        g_rooms.clear();
+        g_problem.clear();
     }
+    g_toldProblem.clear();
+    vacRooms.setSource(device, ResRooms);
+    vacProblem.setSource(device, ResProblem);
+    vacRoomClean.setSource(device, ActRooms);
     g_ask = Ask::None;
     g_askUnanswered = false;
     vacState.setSource(device, ResState);
@@ -211,6 +258,11 @@ void VacuumClient_mirrorToRegistry()
     if (vacScenes.hasValue() && !scenes.empty())
     {
         Registry_noteValue(device, ResScenes, scenes, now);
+    }
+    const std::string rooms = copyRooms();
+    if (vacRooms.hasValue() && !rooms.empty())
+    {
+        Registry_noteValue(device, ResRooms, rooms, now);
     }
 }
 
@@ -252,6 +304,18 @@ VacuumView VacuumClient_view()
                 if (s.is<const char *>() && v.scenes.size() < 6)
                 {
                     v.scenes.emplace_back(s.as<const char *>());
+                }
+            }
+        }
+        JsonDocument roomDoc;
+        const std::string rooms = copyRooms();
+        if (vacRooms.hasValue() && !vacRooms.isStale() && !rooms.empty() && !deserializeJson(roomDoc, rooms))
+        {
+            for (JsonVariantConst r : roomDoc.as<JsonArrayConst>())
+            {
+                if (r["id"].is<int>() && r["name"].is<const char *>() && v.rooms.size() < 24)
+                {
+                    v.rooms.push_back({r["id"].as<int>(), r["name"].as<const char *>()});
                 }
             }
         }
@@ -312,6 +376,16 @@ VacuumView VacuumClient_view()
         break;
     }
 
+    if (vacProblem.hasValue() && !vacProblem.isStale())
+    {
+        v.problem = copyProblem();
+    }
+    if (!v.problem.empty())
+    {
+        v.headline = "Needs a hand";
+        v.detail = v.problem;
+    }
+
     if (g_ask != Ask::None)
     {
         if (answered(state))
@@ -360,6 +434,48 @@ bool VacuumClient_clean(const std::string &scene)
     std::string payload;
     serializeJson(doc, payload);
     return send(Ask::Clean, vacClean, payload, scene);
+}
+
+bool VacuumClient_cleanRooms(const std::vector<int> &rooms, const char *mode)
+{
+    if (rooms.empty())
+    {
+        return false;
+    }
+    std::string list;
+    for (int id : rooms)
+    {
+        list += (list.empty() ? "" : ",") + std::to_string(id);
+    }
+    JsonDocument doc;
+    doc["rooms"] = list;
+    doc["mode"] = mode;
+    std::string payload;
+    serializeJson(doc, payload);
+    return send(Ask::Clean, vacRoomClean, payload);
+}
+
+bool VacuumClient_takeProblem(std::string &name, std::string &text)
+{
+    if (!VacuumClient_bound() || !vacProblem.hasValue())
+    {
+        return false;
+    }
+    const std::string problem = copyProblem();
+    if (problem == g_toldProblem)
+    {
+        return false;
+    }
+    g_toldProblem = problem;
+    if (problem.empty())
+    {
+        return false;
+    }
+    const std::string &address = Bindings_get(Role::Vacuum).device;
+    const Device *device = Registry_find(address);
+    name = device ? Device_displayName(*device) : "The vacuum";
+    text = problem;
+    return true;
 }
 
 bool VacuumClient_stop() { return send(Ask::Stop, vacStop, "{}"); }

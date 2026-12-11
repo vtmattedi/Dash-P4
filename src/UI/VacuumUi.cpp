@@ -1,7 +1,9 @@
 #include "VacuumUi.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <string>
+#include <vector>
 
 #include "App/Notifications.h"
 #include "App/VacuumClient.h"
@@ -72,6 +74,8 @@ const char *shortState(const VacuumView &v)
 {
     if (v.asking)
         return "Asked...";
+    if (!v.problem.empty())
+        return "Needs a hand";
     switch (v.phase)
     {
     case VacuumPhase::Unbound:
@@ -152,6 +156,109 @@ void sent(bool ok)
     }
 }
 
+// --- Choosing rooms ------------------------------------------------------------------------------------------------
+
+constexpr const char *kModes[] = {"vacuum", "mop", "both"};
+constexpr const char *kModeNames[] = {"Vacuum", "Mop", "Vacuum and mop"};
+
+ModalId g_picker = 0;
+std::vector<VacuumRoom> g_pickRooms;
+std::vector<bool> g_picked;
+std::vector<lv_obj_t *> g_roomButtons;
+lv_obj_t *g_modeButtons[3];
+lv_obj_t *g_start;
+int g_mode = 0;
+
+void paintChoice(lv_obj_t *button, bool chosen)
+{
+    lv_obj_set_style_bg_color(button, chosen ? UI_COL_ACCENT : UI_COL_SURFACE_HI, 0);
+}
+
+void paintPicker()
+{
+    size_t count = 0;
+    for (size_t i = 0; i < g_roomButtons.size(); ++i)
+    {
+        paintChoice(g_roomButtons[i], g_picked[i]);
+        count += g_picked[i] ? 1 : 0;
+    }
+    for (int m = 0; m < 3; ++m)
+    {
+        paintChoice(g_modeButtons[m], m == g_mode);
+    }
+    std::string text = "Pick a room";
+    if (count > 0)
+    {
+        text = LV_SYMBOL_PLAY "   Start: " + std::to_string(count) + (count == 1 ? " room" : " rooms");
+        lv_obj_remove_state(g_start, LV_STATE_DISABLED);
+    }
+    else
+    {
+        lv_obj_add_state(g_start, LV_STATE_DISABLED);
+    }
+    lv_label_set_text(lv_obj_get_child(g_start, 0), text.c_str());
+}
+
+void openRoomPicker()
+{
+    g_pickRooms = VacuumClient_view().rooms;
+    if (g_pickRooms.empty() || Modal_isOpen(g_picker))
+    {
+        return;
+    }
+    g_picked.assign(g_pickRooms.size(), false);
+    g_roomButtons.clear();
+    g_mode = 0;
+
+    ModalOptions options;
+    options.title = "Which rooms?";
+    options.size = ModalSize::Wide;
+    options.onClosed = [] { g_picker = 0; };
+    lv_obj_t *body = nullptr;
+    g_picker = Modal_open(options, &body);
+    lv_obj_update_layout(body);
+    const int32_t full = lv_obj_get_content_width(body) > 0 ? lv_obj_get_content_width(body) : 500;
+
+    lv_obj_t *grid = Theme_row(body, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_gap(grid, 10, 0);
+    for (size_t i = 0; i < g_pickRooms.size(); ++i)
+    {
+        g_roomButtons.push_back(Theme_actionButton(grid, g_pickRooms[i].name.c_str(), (full - 20) / 3, 56, Tone::Neutral, [i] {
+            g_picked[i] = !g_picked[i];
+            paintPicker();
+        }));
+    }
+
+    addHeading(body, "How?", nullptr);
+    lv_obj_t *modes = Theme_row(body, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_gap(modes, 10, 0);
+    for (int m = 0; m < 3; ++m)
+    {
+        g_modeButtons[m] = Theme_actionButton(modes, kModeNames[m], (full - 20) / 3, 56, Tone::Neutral, [m] {
+            g_mode = m;
+            paintPicker();
+        });
+    }
+
+    g_start = Theme_actionButton(body, "Pick a room", full, 64, Tone::Accent, [] {
+        std::vector<int> ids;
+        for (size_t i = 0; i < g_pickRooms.size(); ++i)
+        {
+            if (g_picked[i])
+            {
+                ids.push_back(g_pickRooms[i].id);
+            }
+        }
+        if (!ids.empty())
+        {
+            sent(VacuumClient_cleanRooms(ids, kModes[g_mode]));
+            Modal_close(g_picker);
+        }
+    });
+    paintPicker();
+}
+
 // The buttons depend on what the robot is doing; rebuilt only when that changes.
 void buildControls(const VacuumView &v)
 {
@@ -195,9 +302,17 @@ void buildControls(const VacuumView &v)
         if (v.asking)
             lv_obj_add_state(button, LV_STATE_DISABLED);
     }
+    if (canStart && !v.rooms.empty())
+    {
+        button = Theme_actionButton(g_controls, LV_SYMBOL_LIST "   Choose rooms...", full, 64, Tone::Neutral,
+                                    [] { openRoomPicker(); });
+        lv_obj_set_style_text_font(button, UI_FONT_L, 0);
+        if (v.asking)
+            lv_obj_add_state(button, LV_STATE_DISABLED);
+    }
     if (canStart && !v.scenes.empty())
     {
-        addHeading(g_controls, "Clean just a part", "Your saved routines from the Xiaomi app.");
+        addHeading(g_controls, "Saved routines", "From the Xiaomi app. Some of them mop.");
         for (const std::string &scene : v.scenes)
         {
             const std::string text = scene;
@@ -222,7 +337,7 @@ void buildControls(const VacuumView &v)
     {
         addNote(g_controls, "Controls come back once it is resting, cleaning or paused.");
     }
-    addNote(g_controls, "Rooms, cleaning times, suction and water are still set in the Xiaomi Home app.");
+    addNote(g_controls, "Room names, schedules, suction and water are still set in the Xiaomi Home app.");
 }
 
 void refreshSheet()
@@ -243,6 +358,8 @@ void refreshSheet()
     std::string key = std::to_string(static_cast<int>(v.phase)) + (v.controls ? "c" : "-") + (v.asking ? "a" : "-");
     for (const std::string &s : v.scenes)
         key += "|" + s;
+    for (const VacuumRoom &r : v.rooms)
+        key += "|" + std::to_string(r.id) + r.name;
     if (key != g_controlsKey)
     {
         g_controlsKey = key;
@@ -309,7 +426,8 @@ void VacuumCard_refresh()
     const VacuumView v = VacuumClient_view();
     Theme_setText(g_cardName, v.name.c_str());
     Theme_setText(g_cardState, shortState(v));
-    Theme_textColor(g_cardState, v.asking ? UI_COL_ACCENT : (v.phase == VacuumPhase::Error ? UI_COL_WARN : UI_COL_TEXT_DIM));
+    Theme_textColor(g_cardState, v.asking ? UI_COL_ACCENT
+                                 : (v.phase == VacuumPhase::Error || !v.problem.empty() ? UI_COL_WARN : UI_COL_TEXT_DIM));
     Theme_setText(g_cardBattery, batteryText(v).c_str());
     paintBar(g_cardBar, v.battery, g_cardPercent, g_cardColour);
     // Dimmed when there is nothing true to show, but still tappable: the sheet says why.
