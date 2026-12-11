@@ -34,7 +34,7 @@ std::mutex g_subMutex;
 std::map<std::string, int> g_subscriptions;
 
 // Global filters (outside the NightMare namespace) are counted apart from namespaced ones.
-std::string subscriptionKey(const std::string &filter, bool global) { return global ? "global:" + filter : filter; }
+std::string subscriptionKey(const std::string &filter, bool global) { return global ? std::string("global:") + filter : filter; }
 
 template <typename Fn>
 bool addListener(Fn (&table)[kMaxListeners], Fn fn)
@@ -114,32 +114,86 @@ bool Net_onMessage(NetMessageFn fn) { return addListener(g_messageListeners, fn)
 bool Net_onStatus(NetStatusFn fn) { return addListener(g_statusListeners, fn); }
 bool Net_onConnected(NetConnectedFn fn) { return addListener(g_connectedListeners, fn); }
 
+namespace
+{
+// Where the app's own namespaced filters live (see Net.h, "Which link carries what"). Guarded by g_subMutex.
+bool g_observeOnMqtt = false;
+
+void installFilter(const std::string &filter, bool global, bool onMqtt)
+{
+    // Kept by the library: installed now if the connection is up, and on every reconnect.
+    if (global)
+        NightMare::SubscribeGlobal(filter.c_str());
+    else if (onMqtt)
+        NightMare::SubscribeOn(NightMare::ConnectionType::MQTT, filter.c_str());
+    else
+        NightMare::Subscribe(filter.c_str());
+}
+
+void removeFilter(const std::string &filter, bool global, bool onMqtt)
+{
+    if (global)
+        NightMare::UnsubscribeGlobal(filter.c_str());
+    else if (onMqtt)
+        NightMare::UnsubscribeOn(NightMare::ConnectionType::MQTT, filter.c_str());
+    else
+        NightMare::Unsubscribe(filter.c_str());
+}
+
+const char *const kGlobalPrefix = "global:";
+
+// Move every namespaced app filter to MQTT (onMqtt) or back to the transport.
+void placeObserveFilters(bool onMqtt)
+{
+    std::vector<std::string> filters;
+    {
+        std::lock_guard<std::mutex> lock(g_subMutex);
+        if (g_observeOnMqtt == onMqtt)
+        {
+            return;
+        }
+        g_observeOnMqtt = onMqtt;
+        for (const auto &entry : g_subscriptions)
+        {
+            if (entry.first.rfind(kGlobalPrefix, 0) != 0)
+            {
+                filters.push_back(entry.first);
+            }
+        }
+    }
+    for (const std::string &filter : filters)
+    {
+        removeFilter(filter, false, !onMqtt);
+        installFilter(filter, false, onMqtt);
+    }
+    ESP_LOGI(TAG, "app filters (%u) now on %s", (unsigned)filters.size(), onMqtt ? "MQTT" : "the transport");
+}
+} // namespace
+
 void Net_subscribe(const std::string &filter, bool global)
 {
     if (filter.empty())
     {
         return;
     }
-    bool first;
+    bool first, onMqtt;
     {
         std::lock_guard<std::mutex> lock(g_subMutex);
         first = (g_subscriptions[subscriptionKey(filter, global)]++ == 0);
+        onMqtt = g_observeOnMqtt;
     }
     if (first)
     {
-        // Kept by the library: installed now if a transport is up, and on every reconnect.
-        if (global)
-            NightMare::SubscribeGlobal(filter.c_str());
-        else
-            NightMare::Subscribe(filter.c_str());
+        installFilter(filter, global, onMqtt);
     }
 }
 
 void Net_unsubscribe(const std::string &filter, bool global)
 {
-    bool last = false;
+    bool last = false, onMqtt;
     {
         std::lock_guard<std::mutex> lock(g_subMutex);
+        onMqtt = g_observeOnMqtt;
         auto it = g_subscriptions.find(subscriptionKey(filter, global));
         if (it == g_subscriptions.end())
         {
@@ -153,11 +207,14 @@ void Net_unsubscribe(const std::string &filter, bool global)
     }
     if (last)
     {
-        if (global)
-            NightMare::UnsubscribeGlobal(filter.c_str());
-        else
-            NightMare::Unsubscribe(filter.c_str());
+        removeFilter(filter, global, onMqtt);
     }
+}
+
+bool Net_observeOnMqtt()
+{
+    std::lock_guard<std::mutex> lock(g_subMutex);
+    return g_observeOnMqtt;
 }
 
 bool Net_publish(const std::string &topic, const std::string &payload, bool retained)
@@ -239,6 +296,12 @@ void applyNow()
             ESP_LOGE(TAG, "MQTT did not start");
         }
     }
+    // ESP-NOW carries NMNW (the framework: this panel's resources and the ones it binds, its console, time, presence) and
+    // MQTT the rest. The app's own namespaced filters -- the Explorer's view of the whole network, MQTTP replies, the
+    // forecast -- are observation, not this panel's NMNW traffic: with MQTT on they ride MQTT, which keeps them out of
+    // the gateway's 32 ESP-NOW subscriptions per session and off the 240-byte radio frames. With MQTT off they follow
+    // the transport. Stackport's global topics are MQTT-only anyway.
+    placeObserveFilters(wantMqtt && wantEspNow);
     if (wantEspNow)
     {
         NightMare::SelectConnection(NightMare::ConnectionType::ESP_NOW); // preferred; MQTT is the fallback when it is also on

@@ -18,6 +18,7 @@
 //   Rgb    a whole device (the bed light): `led:power` boolean and `led:color` colour.
 //   Door   says whether a door is open. Reed switches report either polarity depending only on wiring, hence `invert`.
 //   Rest   the resource shown in the resting screen's free corner.
+//   Vacuum a whole device of NMNW type `vacuum` (the robot): vacuum:state, vacuum:battery, ... (App/VacuumClient.h).
 //
 // LVGL task only (decisions D20). Nothing here talks to the network: AcClient and
 // LightControl re-point their Remote resources when Bindings_revision() moves.
@@ -29,6 +30,7 @@ enum class Role : uint8_t
     Rgb,
     Door,
     Rest,
+    Vacuum,
     Count
 };
 

@@ -146,6 +146,16 @@ void handleStatus(const NetMessage &m, const std::string &name)
     device.timezone = doc["timezone"] | device.timezone.c_str();
     const std::string previousKind = device.kind;
     device.kind = doc["kind"] | "";
+    // `types`: the NMNW types the node promises (spec types.yaml). Absent says nothing; an empty array says none.
+    device.typesKnown = doc["types"].is<JsonArrayConst>();
+    device.types.clear();
+    for (JsonVariantConst t : doc["types"].as<JsonArrayConst>())
+    {
+        if (t.is<const char *>())
+        {
+            device.types.emplace_back(t.as<const char *>());
+        }
+    }
     bump(device);
     if (firstSeen || wasOnline != device.online || previousKind != device.kind)
     {

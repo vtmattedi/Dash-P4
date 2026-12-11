@@ -47,6 +47,8 @@ struct Device
     std::string hardware;
     std::string timezone;
     std::string kind;      // "gateway" for gateways, empty for ordinary devices
+    std::vector<std::string> types; // NMNW types from the status `types` array (e.g. "vacuum")
+    bool typesKnown = false;        // the status carried a `types` array (an empty one means "none")
     bool online = false;
     bool seenStatus = false; // false: only heard indirectly (e.g. a resource state)
     uint32_t firstSeenMs = 0;

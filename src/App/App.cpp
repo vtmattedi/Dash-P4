@@ -35,6 +35,7 @@
 #include "Ota.h"
 #include "Prefs.h"
 #include "Stackport.h"
+#include "VacuumClient.h"
 #include "StackportSim.h"
 #include "Registry.h"
 #include "Explorer/Ping.h"
@@ -86,10 +87,11 @@ void unsubscribePort(const std::string &filter) { Net_unsubscribe(filter); }
 //   HEAP                       internal / PSRAM free, largest internal block
 //   LED <r> <g> <b> | <RRGGBB> | OFF | BRIGHT <0-64> | STATUS   the WS2812B strip
 //   NET                        transport snapshot and inbox counters
+//   ESPNOW [ON|OFF]            the ESP-NOW switch (as the drawer tile), or its state
 //   NETLOG [ON|OFF]            print every received topic to the serial log
 //   REGISTRY [<device>]        counts, or one device's resources
 //   TARGET                     the bindings as JSON
-//   TARGET <AC|LIGHT|RGB|DOOR|REST> <device> [resource]   bind a role ("" unbinds)
+//   TARGET <AC|LIGHT|RGB|DOOR|REST|VACUUM> <device> [resource]   bind a role ("" unbinds)
 //   PCSCREEN [SHOW|HIDE|CLOSE|AUTO [ON|OFF]]              the Windows USB screen (PC-screen builds only)
 //   CAMERA [SHOW|HOME|SHARE ON|OFF|SET <name> <value>|RESET]   the board's camera (camera builds only)
 //   PERF [ON|OFF]                     LVGL FPS / CPU / render-time readout on the panel
@@ -162,15 +164,39 @@ static NightMareResults resolveAppCommand(const NightMareMessage &message)
         const NetState state = Net_state();
         const NetStats stats = Net_stats();
         snprintf(line, sizeof(line),
-                 "{\"active\":\"%s\",\"preferred\":\"%s\",\"wifiIp\":%s,\"mqtt\":%s,\"espNow\":%s,"
+                 "{\"active\":\"%s\",\"preferred\":\"%s\",\"wifiIp\":%s,\"mqtt\":%s,\"espNow\":%s,\"appFilters\":\"%s\","
                  "\"received\":%u,\"delivered\":%u,\"dropped\":%u,\"bytes\":%u,\"connects\":%u,"
                  "\"inboxHighWater\":%u}",
                  NightMare::ConnectionTypeName(state.active),
                  NightMare::ConnectionTypeName(state.preferred), state.wifiIp ? "true" : "false",
-                 state.mqtt ? "true" : "false", state.espNow ? "true" : "false",
+                 state.mqtt ? "true" : "false", state.espNow ? "true" : "false", Net_observeOnMqtt() ? "MQTT" : "transport",
                  (unsigned)stats.received, (unsigned)stats.delivered, (unsigned)stats.dropped,
                  (unsigned)stats.bytes, (unsigned)stats.connects, (unsigned)stats.inboxHighWater);
         return answer(true, line);
+    }
+
+    if (message.command == "ESPNOW")
+    {
+        // ESPNOW [ON|OFF]: the same switch as the drawer's ESP-NOW tile (saved, applied at once). Without an argument, the state.
+#if NM_NETWORK_ESPNOW
+        if (message.subcommand == "ON" || message.subcommand == "OFF")
+        {
+            if (!board_lvgl_lock(500))
+            {
+                return answer(false, "UI busy, try again");
+            }
+            Prefs_setEspNowOn(message.subcommand == "ON");
+            board_lvgl_unlock();
+            Net_applyPrefs();
+        }
+        const NetState state = Net_state();
+        snprintf(line, sizeof(line), "{\"wanted\":%s,\"enabled\":%s,\"connected\":%s,\"active\":\"%s\"}",
+                 Prefs_get().espNowOn ? "true" : "false", state.espNowEnabled ? "true" : "false",
+                 state.espNow ? "true" : "false", NightMare::ConnectionTypeName(state.active));
+        return answer(true, line);
+#else
+        return answer(false, "this build has no ESP-NOW");
+#endif
     }
 
     if (message.command == "NETLOG")
@@ -258,7 +284,7 @@ static NightMareResults resolveAppCommand(const NightMareMessage &message)
             if (role < 0)
             {
                 ok = false;
-                out = "Unknown role. Expected one of: AC, LIGHT (light and door), BEDLED (RGB), DOOR, REST.";
+                out = "Unknown role. Expected one of: AC, LIGHT (light and door), BEDLED (RGB), DOOR, REST, VACUUM.";
             }
             else
             {
@@ -460,7 +486,7 @@ static NightMareResults resolveAppCommand(const NightMareMessage &message)
         return answer(true, line);
     }
 
-    return answer(false, "Unknown command. Available: [HEAP, LED, NET, NETLOG, REGISTRY, FEED, LINK, PERF, SPSIM, TARGET, C6OTA, SCREENPASS, MIC]. "
+    return answer(false, "Unknown command. Available: [HEAP, LED, NET, ESPNOW, NETLOG, REGISTRY, FEED, LINK, PERF, SPSIM, TARGET, C6OTA, SCREENPASS, MIC]. "
                          "Framework built-ins and `>` resource commands still apply.");
 }
 
@@ -592,6 +618,7 @@ static void housekeepingTimer(lv_timer_t *)
         appliedRevision = Bindings_revision();
         AcClient_applyBindings();
         LightControl_applyBindings();
+        VacuumClient_applyBindings();
     }
     // The library consumes the state of bound resources before it reaches the app; mirror
     // them back so the Explorer still sees them.
@@ -600,6 +627,7 @@ static void housekeepingTimer(lv_timer_t *)
         lastMirrorMs = nowMs();
         AcClient_mirrorToRegistry();
         LightControl_mirrorToRegistry();
+        VacuumClient_mirrorToRegistry();
     }
 }
 
@@ -649,6 +677,7 @@ void App_loadSettings()
     // soon as it knows the address.
     AcClient_begin();
     LightControl_begin();
+    VacuumClient_begin();
     PcPower_begin();
     Feed_begin(PersistentSettings.get("feed_dismissed", ""),
                [](const std::string &text) { PersistentSettings.set("feed_dismissed", text); });

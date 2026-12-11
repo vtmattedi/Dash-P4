@@ -56,6 +56,8 @@ const char *noun(Role role)
         return "bed light";
     case Role::Door:
         return "door sensor";
+    case Role::Vacuum:
+        return "robot vacuum";
     default:
         return "resting-screen corner";
     }
@@ -71,7 +73,7 @@ void finish(Role role, const std::string &device, const std::string &resource, b
 
 void Bind_apply(Role role, const std::string &device, const std::string &resource)
 {
-    if (role == Role::Ac || role == Role::Light || role == Role::Rgb)
+    if (role == Role::Ac || role == Role::Light || role == Role::Rgb || role == Role::Vacuum)
     {
         finish(role, device, std::string(), false); // whole-device roles: the resource names are fixed
         return;
@@ -161,6 +163,8 @@ void Bind_chooseFor(Role role)
             return has(d, "led:power") && has(d, "led:color");
         case Role::Light:
             return has(d, "light");
+        case Role::Vacuum:
+            return has(d, "vacuum:state") || std::find(d->types.begin(), d->types.end(), "vacuum") != d->types.end();
         default:
             return false;
         }
@@ -185,7 +189,7 @@ void Bind_chooseFor(Role role)
                    {
                        return;
                    }
-                   if (role == Role::Ac || role == Role::Light || role == Role::Rgb)
+                   if (role == Role::Ac || role == Role::Light || role == Role::Rgb || role == Role::Vacuum)
                    {
                        Bind_apply(role, names[index], "");
                    }

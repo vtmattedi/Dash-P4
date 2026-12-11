@@ -36,7 +36,7 @@ lv_obj_t *g_wifi, *g_transport;
 lv_obj_t *g_bindingText[static_cast<int>(Role::Count)];
 // The roles offered on screen, in this order: the AC, the bed LED strip, then the light with its door sensor. The resting
 // corner still exists (console: TARGET REST) but is not offered.
-constexpr Role kShownRoles[] = {Role::Ac, Role::Rgb, Role::Light};
+constexpr Role kShownRoles[] = {Role::Ac, Role::Rgb, Role::Light, Role::Vacuum};
 lv_obj_t *g_about;
 uint32_t g_bindingsShown = UINT32_MAX;
 

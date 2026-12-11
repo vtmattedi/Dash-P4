@@ -25,6 +25,8 @@ const RoleInfo kRoles[static_cast<int>(Role::Count)] = {
     // Follows the Light + Door device; kept as its own entry for the polarity and so TARGET DOOR can still override it.
     {"door_device", "door_key", "door_invert", "Door", "door"},
     {"rest_device", "rest_key", nullptr, "Resting corner", ""},
+    // The robot vacuum: a whole device whose resource names come from the NMNW `vacuum` type.
+    {"vacuum_host", nullptr, nullptr, "Vacuum", ""},
 };
 
 Binding g_bindings[static_cast<int>(Role::Count)];

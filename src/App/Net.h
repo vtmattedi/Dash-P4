@@ -9,8 +9,8 @@
 
 // The panel's link to the NightMare network.
 //
-// NightMareNetwork owns the transports (MQTT primary, ESP-NOW backup) and the
-// failover between them. This file owns three things on top:
+// NightMareNetwork owns the transports (ESP-NOW preferred when it is on, MQTT the fallback) and the failover between them.
+// This file owns three things on top:
 //
 //   1. THE THREADING BOUNDARY. All application state -- the registry, the
 //      notification model, the explorer -- belongs to the LVGL task. The library
@@ -74,6 +74,17 @@ bool Net_publishBytes(const std::string &topic, const uint8_t *payload, size_t l
 void Net_applyPrefs(bool wait = false);
 /// True while a change is being applied.
 bool Net_applying();
+
+// Which link carries what, with both ESP-NOW and MQTT on:
+//   ESP-NOW (the transport)  everything the library does for this panel as an NMNW node: its own resources, the resources it
+//                            binds (AC, light, bed light, vacuum), its console, time sync and presence.
+//   MQTT                     Stackport (global topics) and every filter given to Net_subscribe() without global: the
+//                            Explorer's network-wide view (+/status, +/resource/+/state, manifests, telemetry), MQTTP
+//                            replies and the forecast. Those follow the transport instead while MQTT is off.
+// If the gateway session drops, MQTT becomes the transport and carries everything, as the library does on its own.
+
+/// True while the app's namespaced filters are on MQTT rather than the transport (see above).
+bool Net_observeOnMqtt();
 
 /// Snapshot of transport health.
 struct NetState

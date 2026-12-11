@@ -24,6 +24,7 @@
 #include "Rest.h"
 #include "Theme.h"
 #include "Ui.h"
+#include "VacuumUi.h"
 #include "board.h"
 
 namespace
@@ -277,6 +278,7 @@ void refresh()
     refreshConnectivity();
     refreshSherlock();
     refreshLed();
+    VacuumCard_refresh();
 }
 
 // The strip is a status light now (App/LedFeedback): the tile only switches it on or off.
@@ -573,12 +575,14 @@ void Drawer_create()
     g_power = makeTile(tiles, LV_SYMBOL_POWER, "Power", onPower);
     makeTile(tiles, LV_SYMBOL_SETTINGS, "Settings", onSettings);
 
-    // Second row: the two switches that are not about a room, as tap tiles like the ones above.
+    // Second row: the two switches that are not about a room, as tap tiles like the ones above, and the robot vacuum's card in
+    // the space of the other two (UI/VacuumUi.h).
     lv_obj_t *tiles2 = Theme_row(g_panel, kPanelW - 2 * UI_GUTTER, kTileH);
     lv_obj_set_flex_flow(tiles2, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_gap(tiles2, 14, 0);
     g_led = makeTile(tiles2, LV_SYMBOL_CHARGE, "LED", onLedToggle);
     g_espNow = makeTile(tiles2, LV_SYMBOL_WIFI, "ESP-NOW", onEspNow);
+    VacuumCard_create(tiles2, kPanelW - 2 * UI_GUTTER - 2 * kTileW - 2 * 14, kTileH);
 
     // Sherlock: tap to switch its strip; the bar is the strip's colour, the text its temperature and humidity.
     g_sherlock = lv_obj_create(g_panel);
