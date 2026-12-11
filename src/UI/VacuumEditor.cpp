@@ -20,13 +20,7 @@ VacuumAutomation g_draft;
 std::vector<std::string> g_otherNames; // running one is by name, so two may not share it
 bool g_scheduled = false;
 int g_hour = 9, g_minute = 0;
-lv_obj_t *g_nameInput, *g_suctionBox, *g_waterBox, *g_scheduleBox, *g_hourLabel, *g_minuteLabel, *g_error;
-
-void paintLevels()
-{
-    VacuumWidgets_show(g_suctionBox, g_draft.mode != "mop");
-    VacuumWidgets_show(g_waterBox, g_draft.mode != "vacuum");
-}
+lv_obj_t *g_nameInput, *g_scheduleBox, *g_hourLabel, *g_minuteLabel, *g_error;
 
 void paintTime()
 {
@@ -99,6 +93,10 @@ void save()
     {
         wrong = "Pick at least one room";
     }
+    else if (a.suction <= 0 && a.water <= 0)
+    {
+        wrong = "Pick suction or water";
+    }
     else if (g_scheduled && a.days == 0)
     {
         wrong = "Pick at least one day";
@@ -109,6 +107,7 @@ void save()
         lv_obj_scroll_to_view(g_error, LV_ANIM_ON);
         return;
     }
+    a.mode = VacuumWidgets_mode(a.suction, a.water);
     a.on = g_scheduled;
     if (g_scheduled || !a.time.empty()) // switching a schedule off keeps its time for next time
     {
@@ -145,8 +144,14 @@ void VacuumEditor_open(const VacuumAutomation &automation)
     const bool isNew = automation.id.empty();
     if (isNew)
     {
-        g_draft.suction = v.suction;
-        g_draft.water = v.mopFitted ? (v.water ? v.water : 2) : 0;
+        g_draft.suction = v.suction ? v.suction : 2;
+        g_draft.water = 0;
+    }
+    else
+    {
+        // The saved mode says which of the two is off; a level it never stored starts in the middle.
+        g_draft.suction = g_draft.mode == "mop" ? 0 : (g_draft.suction ? g_draft.suction : 2);
+        g_draft.water = g_draft.mode == "vacuum" ? 0 : (g_draft.water ? g_draft.water : 2);
     }
     g_scheduled = automation.on;
     g_hour = 9;
@@ -180,14 +185,12 @@ void VacuumEditor_open(const VacuumAutomation &automation)
     VacuumWidgets_rooms(body, full, v.rooms, &g_draft.rooms, nullptr);
 
     VacuumWidgets_heading(body, "How");
+    VacuumWidgets_suction(body, full, &g_draft.suction, nullptr);
     // An automation that already mops keeps the choice even while the mop is off the robot.
-    if (v.mopFitted || g_draft.mode != "vacuum")
+    if (v.mopFitted || g_draft.water > 0)
     {
-        VacuumWidgets_modes(body, full, &g_draft.mode, paintLevels);
+        VacuumWidgets_water(body, full, &g_draft.water, nullptr);
     }
-    g_suctionBox = VacuumWidgets_suction(body, full, &g_draft.suction);
-    g_waterBox = v.mopFitted || g_draft.mode != "vacuum" ? VacuumWidgets_water(body, full, &g_draft.water) : nullptr;
-    paintLevels();
 
     lv_obj_t *head = Theme_row(body, full, 56);
     lv_obj_t *title = VacuumWidgets_heading(head, "Run on a schedule");

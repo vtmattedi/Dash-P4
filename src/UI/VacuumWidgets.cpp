@@ -18,25 +18,33 @@ lv_obj_t *wrapRow(lv_obj_t *parent, int32_t width)
     return row;
 }
 
-// `count` buttons in a row, exactly one lit: *level is 1..count, or 0 for none. `draw` fills button number n (1-based).
+// "Off" and `count` steps in a row, exactly one lit: *level is 0 (off) .. count. `draw` fills step n (1-based).
 lv_obj_t *levels(lv_obj_t *parent, int32_t width, const char *title, int count, int *level,
-                 void (*draw)(lv_obj_t *button, int n, int count))
+                 void (*draw)(lv_obj_t *button, int n, int count), std::function<void()> changed)
 {
     lv_obj_t *box = Theme_column(parent, width, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_gap(box, 6, 0);
     Theme_label(box, title, UI_FONT_S, UI_COL_TEXT_DIM);
     lv_obj_t *row = wrapRow(box, width);
     auto buttons = std::make_shared<std::vector<lv_obj_t *>>();
-    for (int n = 1; n <= count; ++n)
+    for (int n = 0; n <= count; ++n)
     {
-        lv_obj_t *button = Theme_actionButton(row, "", (width - (count - 1) * kGap) / count, 60, Tone::Neutral, [buttons, level, n] {
+        lv_obj_t *button = Theme_actionButton(row, n == 0 ? "Off" : "", (width - count * kGap) / (count + 1), 60, Tone::Neutral,
+                                              [buttons, level, n, changed] {
             *level = n;
             for (size_t i = 0; i < buttons->size(); ++i)
             {
-                VacuumWidgets_paintChoice((*buttons)[i], static_cast<int>(i) + 1 == *level);
+                VacuumWidgets_paintChoice((*buttons)[i], static_cast<int>(i) == *level);
+            }
+            if (changed)
+            {
+                changed();
             }
         });
-        draw(button, n, count);
+        if (n > 0)
+        {
+            draw(button, n, count);
+        }
         buttons->push_back(button);
         VacuumWidgets_paintChoice(button, n == *level);
     }
@@ -124,39 +132,23 @@ void VacuumWidgets_rooms(lv_obj_t *parent, int32_t width, const std::vector<Vacu
     }
 }
 
-void VacuumWidgets_modes(lv_obj_t *parent, int32_t width, std::string *mode, std::function<void()> changed)
+lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed)
 {
-    static const char *const kMode[3] = {"vacuum", "mop", "both"};
-    static const char *const kText[3] = {LV_SYMBOL_REFRESH "  Vacuum", LV_SYMBOL_TINT "  Mop",
-                                         LV_SYMBOL_REFRESH " " LV_SYMBOL_TINT "  Both"};
-    lv_obj_t *row = wrapRow(parent, width);
-    auto buttons = std::make_shared<std::vector<lv_obj_t *>>();
-    for (int i = 0; i < 3; ++i)
+    return levels(parent, width, "Suction", 4, level, drawBars, std::move(changed));
+}
+
+lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed)
+{
+    return levels(parent, width, "Water", 3, level, drawDrops, std::move(changed));
+}
+
+const char *VacuumWidgets_mode(int suction, int water)
+{
+    if (water > 0)
     {
-        lv_obj_t *button = Theme_actionButton(row, kText[i], (width - 2 * kGap) / 3, 56, Tone::Neutral, [buttons, mode, changed, i] {
-            *mode = kMode[i];
-            for (int m = 0; m < 3; ++m)
-            {
-                VacuumWidgets_paintChoice((*buttons)[m], *mode == kMode[m]);
-            }
-            if (changed)
-            {
-                changed();
-            }
-        });
-        buttons->push_back(button);
-        VacuumWidgets_paintChoice(button, *mode == kMode[i]);
+        return suction > 0 ? "both" : "mop";
     }
-}
-
-lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level)
-{
-    return levels(parent, width, "Suction", 4, level, drawBars);
-}
-
-lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level)
-{
-    return levels(parent, width, "Water", 3, level, drawDrops);
+    return "vacuum";
 }
 
 void VacuumWidgets_show(lv_obj_t *obj, bool shown)

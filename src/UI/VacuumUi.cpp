@@ -133,10 +133,10 @@ std::string g_controlsKey; // what the button area was built for
 
 // What has been picked for the next clean. Kept while the panel runs, so a rebuild (or reopening) does not lose it.
 std::vector<int> g_rooms;
-std::string g_mode = "vacuum";
-int g_suction = 0, g_water = 0; // 0: not chosen here, follow what the robot is set to
+int g_suction = -1, g_water = 0; // 0 is off; suction -1: not chosen yet, follow what the robot is set to
+bool g_mopFitted = false;
 int g_shownSuction = 0, g_shownWater = 0;
-lv_obj_t *g_suctionBox, *g_waterBox, *g_start;
+lv_obj_t *g_start;
 std::vector<VacuumRoom> g_shownRooms;
 
 void sent(bool ok)
@@ -161,14 +161,16 @@ std::vector<int> pickedRooms()
     return ids;
 }
 
-// Which level rows apply to the mode, and what the Start button says.
+// Water counts only with the mop on the robot.
+int pickedWater() { return g_mopFitted ? g_water : 0; }
+
+// What the Start button says, and whether there is enough picked to press it.
 void paintPicks()
 {
-    VacuumWidgets_show(g_suctionBox, g_mode != "mop");
-    VacuumWidgets_show(g_waterBox, g_mode != "vacuum");
     const size_t count = pickedRooms().size();
-    std::string text = "Pick a room";
-    if (count > 0)
+    const bool anything = g_suction > 0 || pickedWater() > 0;
+    std::string text = count == 0 ? "Pick a room" : g_mopFitted ? "Pick suction or water" : "Pick suction";
+    if (count > 0 && anything)
     {
         text = LV_SYMBOL_PLAY "   Start: " + std::to_string(count) + (count == 1 ? " room" : " rooms");
         lv_obj_remove_state(g_start, LV_STATE_DISABLED);
@@ -183,14 +185,13 @@ void paintPicks()
 void startRooms()
 {
     const std::vector<int> ids = pickedRooms();
-    if (ids.empty())
+    const int suction = g_suction > 0 ? g_suction : 0;
+    const int water = pickedWater();
+    if (ids.empty() || (suction == 0 && water == 0))
     {
         return;
     }
-    // Only the levels the mode uses, and only when the robot has such a setting.
-    const int suction = g_mode != "mop" && g_shownSuction ? g_suction : 0;
-    const int water = g_mode != "vacuum" ? g_water : 0;
-    sent(VacuumClient_cleanRooms(ids, g_mode.c_str(), suction, water));
+    sent(VacuumClient_cleanRooms(ids, VacuumWidgets_mode(suction, water), suction, water));
 }
 
 // One tap runs it: the whole house, then every saved automation.
@@ -227,25 +228,13 @@ void addRoomClean(const VacuumView &v, int32_t full)
 {
     VacuumWidgets_heading(g_controls, "Clean some rooms");
     VacuumWidgets_rooms(g_controls, full, v.rooms, &g_rooms, paintPicks);
+    g_mopFitted = v.mopFitted;
+    if (g_suction < 0)
+        g_suction = g_shownSuction ? g_shownSuction : 2;
+    VacuumWidgets_suction(g_controls, full, &g_suction, paintPicks);
     if (v.mopFitted)
     {
-        VacuumWidgets_modes(g_controls, full, &g_mode, paintPicks);
-    }
-    else
-    {
-        g_mode = "vacuum";
-    }
-    if (g_shownSuction)
-    {
-        if (g_suction == 0)
-            g_suction = g_shownSuction;
-        g_suctionBox = VacuumWidgets_suction(g_controls, full, &g_suction);
-    }
-    if (v.mopFitted)
-    {
-        if (g_water == 0)
-            g_water = g_shownWater ? g_shownWater : 2;
-        g_waterBox = VacuumWidgets_water(g_controls, full, &g_water);
+        VacuumWidgets_water(g_controls, full, &g_water, paintPicks);
     }
     g_start = Theme_actionButton(g_controls, "", full, 64, Tone::Accent, startRooms);
     lv_obj_set_style_text_font(g_start, UI_FONT_L, 0);
@@ -363,7 +352,7 @@ void addAutomations(const VacuumView &v, int32_t full)
 void buildControls(const VacuumView &v)
 {
     lv_obj_clean(g_controls);
-    g_suctionBox = g_waterBox = g_start = nullptr;
+    g_start = nullptr;
     g_shownRooms = v.rooms;
     g_shownSuction = v.suction;
     g_shownWater = v.water;

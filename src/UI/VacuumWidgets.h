@@ -19,12 +19,11 @@ lv_obj_t *VacuumWidgets_heading(lv_obj_t *parent, const char *text);
 void VacuumWidgets_rooms(lv_obj_t *parent, int32_t width, const std::vector<VacuumRoom> &rooms, std::vector<int> *selected,
                          std::function<void()> changed);
 
-/// Vacuum / Mop / Both, each with its icon.
-void VacuumWidgets_modes(lv_obj_t *parent, int32_t width, std::string *mode, std::function<void()> changed);
-
-/// Suction, drawn as 1..4 rising bars. Returns the box (heading and buttons) so it can be hidden.
-lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level);
-/// Water, drawn as 1..3 drops.
-lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level);
+/// Suction: Off, then 1..4 rising bars. Returns the box (heading and buttons).
+lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed);
+/// Water: Off, then 1..3 drops.
+lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed);
+/// The robot's mode word for the two levels: suction only vacuums, water only mops, both do both.
+const char *VacuumWidgets_mode(int suction, int water);
 
 void VacuumWidgets_show(lv_obj_t *obj, bool shown);
