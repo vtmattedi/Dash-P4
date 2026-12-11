@@ -34,9 +34,8 @@ const char *const ActHome = "vacuum:go_home";
 const char *const ActStop = "vacuum:stop";
 const char *const ActRooms = "vacuum:go_rooms";
 const char *const ActSave = "vacuum:save_automation";
-const char *const ActDelete = "vacuum:delete_automation";
+const char *const ActDelete = "vacuum:del_automation";
 
-constexpr size_t kEspNowTopicMax = 63; // the ESP-NOW message encoding carries the topic length in 6 bits
 constexpr size_t kMaxPendingEvents = 8;
 
 // Strings are written by the library's network task and read by the LVGL task. A std::string read while another task
@@ -543,13 +542,6 @@ bool VacuumClient_deleteAutomation(const std::string &id)
     doc["id"] = id;
     std::string payload;
     serializeJson(doc, payload);
-    // "<hardware id>/resource/vacuum:delete_automation/invoke" is 64 bytes with this bridge's id, one more than ESP-NOW
-    // can carry. That one goes over MQTT.
-    const std::string topic = Bindings_get(Role::Vacuum).device + "/resource/" + ActDelete + "/invoke";
-    if (topic.size() > kEspNowTopicMax && Net_state().active == NightMare::ConnectionType::ESP_NOW)
-    {
-        return NightMare::PublishTextOn(NightMare::ConnectionType::MQTT, topic, payload, false);
-    }
     return vacDelete.invoke(payload);
 }
 

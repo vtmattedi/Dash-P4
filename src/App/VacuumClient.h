@@ -24,7 +24,7 @@
 //   vacuum:go_vacuum          action  {"scene": "<name>"} optional; no argument cleans everything
 //   vacuum:go_rooms           action  {"rooms": "3,9", "mode": "...", "suction": 1..4, "water": 1..3}
 //   vacuum:save_automation    action  {"automation": "<JSON of one>"}; without an id it creates one
-//   vacuum:delete_automation  action  {"id": "..."}
+//   vacuum:del_automation     action  {"id": "..."}
 //   vacuum:go_home, vacuum:stop
 //
 // Subscriptions: the panel reaches the network over ESP-NOW, where the gateway keeps 32 per device. Only what has to
