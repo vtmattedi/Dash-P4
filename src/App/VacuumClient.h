@@ -3,31 +3,42 @@
 #include <string>
 #include <vector>
 
+#include "VacuumModel.h"
+
 // The robot vacuum bound to Role::Vacuum: the panel's client for a node of the NMNW type `vacuum`.
 //
-// The device (today the Xiaomi bridge in devices/nmnw-mi, "Mr. Magoo") publishes, all under the `vacuum:` group:
+// The device (today the bridge in devices/nmnw-mi, "Mr. Magoo") publishes, all under the `vacuum:` group:
 //
-//   vacuum:state      string  sensor  idle, charging, charged, cleaning, paused, returning, error, mapping, ...
-//   vacuum:battery    int     sensor  percent
-//   vacuum:charging   bool    sensor  on the dock and charging (absent while the robot reports no dock state)
-//   vacuum:scenes     string  sensor  JSON array of the saved routines it can run (only with controls on)
-//   vacuum:go_vacuum  action  {"scene": "<name>"} optional; no argument cleans everything
-//   vacuum:rooms      string  sensor  JSON [{"id": 3, "name": "..."}] of the rooms on its map (only with controls on)
-//   vacuum:go_rooms   action  {"rooms": "[3, 9]", "mode": "vacuum" | "mop" | "both"}
-//   vacuum:problem    string  sensor  "none", or a sentence saying what a person should do about it
-//   vacuum:go_home    action
-//   vacuum:stop       action
+//   vacuum:state              string  idle, charging, charged, cleaning, paused, returning, error, mapping, ...
+//   vacuum:battery            int     percent
+//   vacuum:problem            string  "none", or one sentence saying what is wrong
+//   vacuum:rooms              string  JSON [{"id": 3, "name": "..."}], the rooms people clean
+//   vacuum:automations        string  JSON, see VacuumAutomation
+//   vacuum:suction            int     1..4
+//   vacuum:water_level        int     0..3
+//   vacuum:mop_fitted         bool    the mop modes are offered only while true
+//   vacuum:scenes             string  JSON array of names; used only when there are no automations (older bridge)
+//   vacuum:started            event   what it is cleaning
+//   vacuum:ended              event   why it ended
+//   vacuum:failed             event   what went wrong
+//   vacuum:go_vacuum          action  {"scene": "<name>"} optional; no argument cleans everything
+//   vacuum:go_rooms           action  {"rooms": "3,9", "mode": "...", "suction": 1..4, "water": 1..3}
+//   vacuum:save_automation    action  {"automation": "<JSON of one>"}; without an id it creates one
+//   vacuum:delete_automation  action  {"id": "..."}
+//   vacuum:go_home, vacuum:stop
+//
+// Subscriptions: the panel reaches the network over ESP-NOW, where the gateway keeps 32 per device. Only what has to
+// work without MQTT is bound through the resource manager (state, battery, problem, rooms, automations and the three
+// events, plus the owner's manifest). suction, water_level, mop_fitted and scenes are read from the Registry, which
+// already receives every state through the panel's `+/resource/+/state` filter.
 //
 // Whether the controls exist is the device's own statement: its status `types` lists "vacuum" only when the actions are
-// declared (see spec types.yaml). Without that the card is read-only and says so.
+// declared (see spec types.yaml). Without that the sheet only shows how it is doing.
 //
-// Actions get no reply on the wire. A command is shown as asked ("Asking it to clean...") until the state moves the
-// expected way, or for at most kVacuumAskMs; after that the card says it did not react, which is the only honest
-// statement the panel can make (the bridge may have refused it: low battery, an active fault, a start too soon after
-// another).
+// Actions get no reply on the wire. A command is shown as asked ("Asked it to clean...") until the state moves the
+// expected way, or for at most kVacuumAskMs; after that the sheet says it did not react.
 //
-// LVGL task only, like Bindings. The values are scalars or strings read on the LVGL task; the library writes them on
-// its own task, so strings are copied out through the library's getters (each call returns a copy).
+// LVGL task only, like Bindings. The library writes values on its own task, so strings are copied out under a lock.
 
 enum class VacuumPhase : uint8_t
 {
@@ -44,12 +55,6 @@ enum class VacuumPhase : uint8_t
     Unknown    // a state word this panel does not know
 };
 
-struct VacuumRoom
-{
-    int id;
-    std::string name;
-};
-
 struct VacuumView
 {
     VacuumPhase phase = VacuumPhase::Unbound;
@@ -60,8 +65,13 @@ struct VacuumView
     bool charging = false;
     bool controls = false; // the device declares the vacuum actions
     bool asking = false;   // a command was sent and the state has not answered yet
-    std::vector<std::string> scenes;
     std::vector<VacuumRoom> rooms;
+    bool hasAutomations = false; // the device publishes `vacuum:automations`
+    std::vector<VacuumAutomation> automations;
+    std::vector<std::string> scenes; // only filled without automations
+    int suction = 0;                 // 1..4, 0 the device does not say
+    int water = 0;                   // 1..3, 0 off or the device does not say
+    bool mopFitted = false;
     std::string problem; // what is wrong, in a sentence; empty when nothing is
 };
 
@@ -82,8 +92,25 @@ VacuumView VacuumClient_view();
 bool VacuumClient_clean(const std::string &scene = std::string());
 bool VacuumClient_stop();
 bool VacuumClient_goHome();
-/// Clean these rooms; `mode` is "vacuum", "mop" or "both".
-bool VacuumClient_cleanRooms(const std::vector<int> &rooms, const char *mode);
+/// Clean these rooms; `mode` is "vacuum", "mop" or "both". A level of 0 is not sent.
+bool VacuumClient_cleanRooms(const std::vector<int> &rooms, const char *mode, int suction, int water);
+/// Create (empty id) or change an automation.
+bool VacuumClient_saveAutomation(const VacuumAutomation &automation);
+bool VacuumClient_deleteAutomation(const std::string &id);
 
-/// True once each time the robot reports a new problem, with its name and the sentence.
-bool VacuumClient_takeProblem(std::string &name, std::string &text);
+/// Something that happened, to tell the people in the room.
+struct VacuumNews
+{
+    enum class Kind : uint8_t
+    {
+        Started, // text: what it is cleaning
+        Ended,   // text: why
+        Error    // text: what is wrong; once per error
+    };
+    Kind kind = Kind::Started;
+    std::string robot;
+    std::string text;
+};
+
+/// The next thing that happened, if any. Call until it returns false.
+bool VacuumClient_takeNews(VacuumNews &news);

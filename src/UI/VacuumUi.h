@@ -1,14 +1,16 @@
 #pragma once
 #include "lvgl.h"
 
-// The robot vacuum (App/VacuumClient.h) on screen, in two sizes:
+#include "App/VacuumClient.h"
+
+// The robot vacuum (App/VacuumClient.h) on screen:
 //
 //   the card    in the quick-actions drawer: the robot's picture, its name, what it is doing in a few words and its
 //               battery. A tap opens the sheet (or, with no vacuum chosen yet, the device picker).
-//   the sheet   a dialog with the bigger picture, the state in plain words, the battery, and only the buttons that make
-//               sense right now: Clean the whole house and the saved routines while it rests, Stop and Send it home
-//               while it cleans, Send it home while paused. Nothing to press while it is offline, busy on its own, or
-//               when its bridge has the controls turned off; the sheet says which.
+//   the sheet   how it is doing, then only what can be done now. At rest: one tap on an automation (or the whole house),
+//               or pick rooms, a mode and a level and press Start; below that the automations, to switch, change,
+//               create and delete. While it works: Stop and Send it home. Nothing is explained away: a control that
+//               does not apply is not there.
 //
 // LVGL task only.
 
@@ -18,3 +20,5 @@ lv_obj_t *VacuumCard_create(lv_obj_t *parent, int32_t width, int32_t height);
 void VacuumCard_refresh();
 /// Open the sheet (or the device picker when no vacuum is bound).
 void VacuumSheet_open();
+/// Tell the room: a notification for a start, an end or an error, and the red alarm for an error.
+void VacuumUi_announce(const VacuumNews &news);

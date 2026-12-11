@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "App/Notifications.h"
+#include "NotificationList.h"
 #include "StatusIcons.h"
 #include "Theme.h"
 
@@ -14,6 +15,7 @@ constexpr uint32_t kMessageMs = 4000;
 StatusIcons g_icons;
 lv_obj_t *g_clock;
 lv_obj_t *g_message;
+lv_obj_t *g_bell;
 uint32_t g_messageUntil = 0; // lv_tick_get() deadline; 0 = none
 } // namespace
 
@@ -61,6 +63,7 @@ lv_obj_t *StatusBar_create(lv_obj_t *parent)
     g_message = Theme_label(bar, "", UI_FONT_M, UI_COL_TEXT);
     lv_label_set_long_mode(g_message, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(g_message, 1);
+    g_bell = NoticeBell_create(bar, UI_STATUSBAR_H - 2);
     StatusIcons_create(g_icons, bar, UI_STATUSBAR_H - 2);
 
     StatusBar_refresh();
@@ -80,7 +83,7 @@ void StatusBar_refresh()
     }
     Theme_setText(g_clock, text);
 
-
+    NoticeBell_refresh(g_bell);
     StatusIcons_refresh(g_icons);
 
     if (g_messageUntil != 0 && static_cast<int32_t>(lv_tick_get() - g_messageUntil) >= 0)

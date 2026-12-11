@@ -15,6 +15,7 @@
 #include "../../src/App/Registry.h"
 #include "../../src/App/Stackport.h"
 #include "../../src/App/StackportSim.h"
+#include "../../src/App/VacuumModel.h"
 #include "../../src/Explorer/DeviceView.h"
 #include "../../src/Explorer/Facts.h"
 #include "../../src/Explorer/Manifest.h"
@@ -1091,6 +1092,73 @@ void testSysMon()
     CHECK(SysMon_usedPercent(61 * 1024, 330 * 1024) == 82);
 }
 
+static void testVacuumModel()
+{
+    const auto rooms = VacuumModel_rooms("[{\"id\":3,\"name\":\"Quarto\"},{\"id\":\"4\",\"name\":\"bad\"},{\"id\":9,\"name\":\"Cozinha\"}]");
+    CHECK(rooms.size() == 2);
+    CHECK(rooms[0].id == 3 && rooms[1].name == "Cozinha");
+    CHECK(VacuumModel_rooms("not json").empty());
+    CHECK(VacuumModel_rooms("").empty());
+    CHECK(VacuumModel_scenes("[\"Sala\",5,\"\"]").size() == 1);
+
+    const auto list = VacuumModel_automations(
+        "[{\"id\":\"638740034\",\"name\":\"Sala+Quartos\",\"rooms\":[3,5,11,21],\"mode\":\"vacuum\",\"on\":false,"
+        "\"time\":\"10:00\",\"days\":127,\"editable\":false},"
+        "{\"id\":\"n1\",\"name\":\"Cozinha noite\",\"rooms\":[9],\"mode\":\"mop\",\"on\":true,\"time\":\"21:00\","
+        "\"days\":62,\"editable\":true,\"water\":2,\"suction\":7},{\"id\":\"x\"}]");
+    CHECK(list.size() == 2); // the one without a name is dropped
+    CHECK(!list[0].editable && list[0].rooms.size() == 4);
+    CHECK(list[1].editable && list[1].water == 2 && list[1].suction == 0); // 7 is not a level
+    CHECK(VacuumModel_scheduleText(list[0]) == "Off");
+    CHECK(VacuumModel_scheduleText(list[1]) == "Mon Tue Wed Thu Fri 21:00");
+
+    VacuumAutomation a = list[1];
+    a.days = 127;
+    CHECK(VacuumModel_scheduleText(a) == "Every day 21:00");
+    a.days = (1 << 0) | (1 << 1) | (1 << 3); // Sunday goes last
+    CHECK(VacuumModel_scheduleText(a) == "Mon Wed Sun 21:00");
+    a.days = 0;
+    CHECK(VacuumModel_scheduleText(a) == "Off");
+
+    // Saving keeps the id and every room, never says "editable"; a new one has no id.
+    JsonDocument doc;
+    CHECK(!deserializeJson(doc, VacuumModel_automationJson(list[0])));
+    CHECK(std::string(doc["id"].as<const char *>()) == "638740034");
+    CHECK(doc["rooms"].as<JsonArrayConst>().size() == 4);
+    CHECK(doc["editable"].isNull() && doc["suction"].isNull() && doc["water"].isNull());
+    VacuumAutomation fresh;
+    fresh.name = "New";
+    fresh.rooms = {3};
+    fresh.on = true; // without a time there is no schedule to be on
+    CHECK(!deserializeJson(doc, VacuumModel_automationJson(fresh)));
+    CHECK(doc["id"].isNull());
+    CHECK(doc["on"].as<bool>() == false);
+
+    // One error, one alarm, whichever of the two sources speaks first.
+    VacuumErrorGate gate;
+    CHECK(!gate.problem("", 100));
+    CHECK(gate.problem("Stuck under the sofa", 1000));
+    CHECK(!gate.failed("Stuck under the sofa", 1200));
+    CHECK(!gate.problem("Stuck under the sofa", 2000));
+    CHECK(!gate.failed("Stuck under the sofa", 600000)); // still standing: still the same error
+    CHECK(!gate.problem("", 601000));
+    CHECK(gate.problem("Stuck under the sofa", 700000)); // cleared, and much later it happens again
+
+    gate.reset();
+    CHECK(gate.failed("Brush jammed", 100000));
+    CHECK(!gate.problem("Brush jammed", 100500));
+
+    gate.reset();
+    CHECK(gate.failed("Brush jammed", 100000));
+    CHECK(!gate.problem("The main brush is jammed", 101000)); // the same thing in other words
+    CHECK(gate.problem("The dust bin is missing", 130000));
+
+    gate.reset();
+    CHECK(gate.problem("Wheel stuck", 100000));
+    CHECK(!gate.failed("Wheel stuck", 100100));
+    CHECK(gate.problem("Dock blocked", 101000)); // the pair was used up: this one is new
+}
+
 int main()
 {
     testRegistry();
@@ -1108,6 +1176,7 @@ int main()
     testFeedCache();
     testLinkProto();
     testSysMon();
+    testVacuumModel();
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

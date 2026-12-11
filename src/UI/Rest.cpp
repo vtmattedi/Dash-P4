@@ -9,6 +9,7 @@
 #include "App/Calendar.h"
 #include "App/Feed.h"
 #include "App/FeedSync.h"
+#include "App/Notifications.h"
 #include "App/Net.h"
 #include "App/Prefs.h"
 #include "Calendar/CalFormat.h"
@@ -17,6 +18,7 @@
 #include "Link/LinkServer.h"
 #include "Drawer.h"
 #include "Modal.h"
+#include "NotificationList.h"
 #include "StatusIcons.h"
 #include "Theme.h"
 #include "board.h"
@@ -62,7 +64,7 @@ constexpr int kRightW = 360;
 constexpr int kTodoRows = 4;
 
 // Top bar.
-lv_obj_t *g_problems, *g_iconFeed;
+lv_obj_t *g_problems, *g_iconFeed, *g_bell;
 StatusIcons g_icons;
 // Clock block.
 lv_obj_t *g_date;
@@ -224,8 +226,15 @@ void refreshTopBar()
     {
         problems = g_flash;
     }
+    // Something happened that nobody has looked at yet: say so, unless something is wrong with the panel itself.
+    if (problems.empty() && Notices_unread() > 0)
+    {
+        const Notice &n = Notices_at(0);
+        problems = n.body.empty() ? n.title : n.title + ": " + n.body;
+    }
     Theme_setText(g_problems, problems.c_str());
 
+    NoticeBell_refresh(g_bell);
     StatusIcons_refresh(g_icons);
     const bool feedOk = feed.hasToken && feed.message == "ok";
     Theme_textColor(g_iconFeed, feedOk ? UI_COL_TEXT_DIM : feed.hasToken ? UI_COL_WARN : UI_COL_DANGER);
@@ -1238,7 +1247,8 @@ void onTick(lv_timer_t *)
 void buildTopBar()
 {
     g_problems = Theme_label(g_root, "", UI_FONT_M, UI_COL_WARN);
-    lv_obj_set_width(g_problems, 300);
+    lv_obj_set_size(g_problems, 440, lv_font_get_line_height(UI_FONT_M));
+    lv_label_set_long_mode(g_problems, LV_LABEL_LONG_DOT);
     lv_obj_align(g_problems, LV_ALIGN_TOP_LEFT, 24, 12);
 
     lv_obj_t *icons = Theme_row(g_root, LV_SIZE_CONTENT, kBarH);
@@ -1246,6 +1256,7 @@ void buildTopBar()
     lv_obj_set_flex_align(icons, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_align(icons, LV_ALIGN_TOP_RIGHT, -24, 0);
     g_iconFeed = Theme_label(icons, LV_SYMBOL_REFRESH, UI_FONT_L, UI_COL_TEXT_DIM);
+    g_bell = NoticeBell_create(icons, kBarH);
     StatusIcons_create(g_icons, icons, kBarH); // the same icons as the status bar: Wi-Fi, broker, AC, light, door
 }
 

@@ -6,12 +6,14 @@
 #include <vector>
 
 #include "App/Notifications.h"
-#include "App/VacuumClient.h"
+#include "Alarm.h"
 #include "Assets/Icons.h"
 #include "Bind.h"
 #include "Drawer.h"
 #include "Modal.h"
 #include "Theme.h"
+#include "VacuumEditor.h"
+#include "VacuumWidgets.h"
 
 namespace
 {
@@ -129,24 +131,13 @@ int g_sheetPercent = -2;
 uint32_t g_sheetColour = 0;
 std::string g_controlsKey; // what the button area was built for
 
-void addHeading(lv_obj_t *parent, const char *title, const char *subtitle)
-{
-    lv_obj_t *t = Theme_label(parent, title, UI_FONT_L, UI_COL_TEXT);
-    lv_obj_set_style_pad_top(t, 6, 0);
-    if (subtitle)
-    {
-        lv_obj_t *s = Theme_label(parent, subtitle, UI_FONT_S, UI_COL_TEXT_DIM);
-        lv_obj_set_width(s, lv_pct(100));
-        lv_label_set_long_mode(s, LV_LABEL_LONG_WRAP);
-    }
-}
-
-void addNote(lv_obj_t *parent, const char *text)
-{
-    lv_obj_t *n = Theme_label(parent, text, UI_FONT_S, UI_COL_TEXT_FAINT);
-    lv_obj_set_width(n, lv_pct(100));
-    lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
-}
+// What has been picked for the next clean. Kept while the panel runs, so a rebuild (or reopening) does not lose it.
+std::vector<int> g_rooms;
+std::string g_mode = "vacuum";
+int g_suction = 0, g_water = 0; // 0: not chosen here, follow what the robot is set to
+int g_shownSuction = 0, g_shownWater = 0;
+lv_obj_t *g_suctionBox, *g_waterBox, *g_start;
+std::vector<VacuumRoom> g_shownRooms;
 
 void sent(bool ok)
 {
@@ -156,36 +147,26 @@ void sent(bool ok)
     }
 }
 
-// --- Choosing rooms ------------------------------------------------------------------------------------------------
-
-constexpr const char *kModes[] = {"vacuum", "mop", "both"};
-constexpr const char *kModeNames[] = {"Vacuum", "Mop", "Vacuum and mop"};
-
-ModalId g_picker = 0;
-std::vector<VacuumRoom> g_pickRooms;
-std::vector<bool> g_picked;
-std::vector<lv_obj_t *> g_roomButtons;
-lv_obj_t *g_modeButtons[3];
-lv_obj_t *g_start;
-int g_mode = 0;
-
-void paintChoice(lv_obj_t *button, bool chosen)
+// The picked rooms the robot still lists.
+std::vector<int> pickedRooms()
 {
-    lv_obj_set_style_bg_color(button, chosen ? UI_COL_ACCENT : UI_COL_SURFACE_HI, 0);
+    std::vector<int> ids;
+    for (const VacuumRoom &room : g_shownRooms)
+    {
+        if (std::find(g_rooms.begin(), g_rooms.end(), room.id) != g_rooms.end())
+        {
+            ids.push_back(room.id);
+        }
+    }
+    return ids;
 }
 
-void paintPicker()
+// Which level rows apply to the mode, and what the Start button says.
+void paintPicks()
 {
-    size_t count = 0;
-    for (size_t i = 0; i < g_roomButtons.size(); ++i)
-    {
-        paintChoice(g_roomButtons[i], g_picked[i]);
-        count += g_picked[i] ? 1 : 0;
-    }
-    for (int m = 0; m < 3; ++m)
-    {
-        paintChoice(g_modeButtons[m], m == g_mode);
-    }
+    VacuumWidgets_show(g_suctionBox, g_mode != "mop");
+    VacuumWidgets_show(g_waterBox, g_mode != "vacuum");
+    const size_t count = pickedRooms().size();
     std::string text = "Pick a room";
     if (count > 0)
     {
@@ -199,145 +180,245 @@ void paintPicker()
     lv_label_set_text(lv_obj_get_child(g_start, 0), text.c_str());
 }
 
-void openRoomPicker()
+void startRooms()
 {
-    g_pickRooms = VacuumClient_view().rooms;
-    if (g_pickRooms.empty() || Modal_isOpen(g_picker))
+    const std::vector<int> ids = pickedRooms();
+    if (ids.empty())
     {
         return;
     }
-    g_picked.assign(g_pickRooms.size(), false);
-    g_roomButtons.clear();
-    g_mode = 0;
-
-    ModalOptions options;
-    options.title = "Which rooms?";
-    options.size = ModalSize::Wide;
-    options.onClosed = [] { g_picker = 0; };
-    lv_obj_t *body = nullptr;
-    g_picker = Modal_open(options, &body);
-    lv_obj_update_layout(body);
-    const int32_t full = lv_obj_get_content_width(body) > 0 ? lv_obj_get_content_width(body) : 500;
-
-    lv_obj_t *grid = Theme_row(body, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_gap(grid, 10, 0);
-    for (size_t i = 0; i < g_pickRooms.size(); ++i)
-    {
-        g_roomButtons.push_back(Theme_actionButton(grid, g_pickRooms[i].name.c_str(), (full - 20) / 3, 56, Tone::Neutral, [i] {
-            g_picked[i] = !g_picked[i];
-            paintPicker();
-        }));
-    }
-
-    addHeading(body, "How?", nullptr);
-    lv_obj_t *modes = Theme_row(body, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_gap(modes, 10, 0);
-    for (int m = 0; m < 3; ++m)
-    {
-        g_modeButtons[m] = Theme_actionButton(modes, kModeNames[m], (full - 20) / 3, 56, Tone::Neutral, [m] {
-            g_mode = m;
-            paintPicker();
-        });
-    }
-
-    g_start = Theme_actionButton(body, "Pick a room", full, 64, Tone::Accent, [] {
-        std::vector<int> ids;
-        for (size_t i = 0; i < g_pickRooms.size(); ++i)
-        {
-            if (g_picked[i])
-            {
-                ids.push_back(g_pickRooms[i].id);
-            }
-        }
-        if (!ids.empty())
-        {
-            sent(VacuumClient_cleanRooms(ids, kModes[g_mode]));
-            Modal_close(g_picker);
-        }
-    });
-    paintPicker();
+    // Only the levels the mode uses, and only when the robot has such a setting.
+    const int suction = g_mode != "mop" && g_shownSuction ? g_suction : 0;
+    const int water = g_mode != "vacuum" ? g_water : 0;
+    sent(VacuumClient_cleanRooms(ids, g_mode.c_str(), suction, water));
 }
 
-// The buttons depend on what the robot is doing; rebuilt only when that changes.
+// One tap runs it: the whole house, then every saved automation.
+void addQuickRuns(const VacuumView &v, int32_t full)
+{
+    lv_obj_t *grid = Theme_row(g_controls, full, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_gap(grid, 10, 0);
+    const int32_t width = (full - 20) / 3;
+    const auto add = [&](const std::string &label, Tone tone, std::function<void()> run) {
+        lv_obj_t *button = Theme_actionButton(grid, label.c_str(), width, 68, tone, std::move(run));
+        lv_obj_t *text = lv_obj_get_child(button, 0);
+        lv_obj_set_width(text, width - 16);
+        lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(text, lv_font_get_line_height(UI_FONT_L));
+        lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(button, UI_FONT_L, 0);
+        if (v.asking)
+            lv_obj_add_state(button, LV_STATE_DISABLED);
+    };
+    add(LV_SYMBOL_HOME "  Whole house", Tone::Accent, [] { sent(VacuumClient_clean()); });
+    std::vector<std::string> names = v.scenes;
+    for (const VacuumAutomation &a : v.automations)
+    {
+        names.push_back(a.name);
+    }
+    for (const std::string &name : names)
+    {
+        add(LV_SYMBOL_PLAY "  " + name, Tone::Neutral, [name] { sent(VacuumClient_clean(name)); });
+    }
+}
+
+void addRoomClean(const VacuumView &v, int32_t full)
+{
+    VacuumWidgets_heading(g_controls, "Clean some rooms");
+    VacuumWidgets_rooms(g_controls, full, v.rooms, &g_rooms, paintPicks);
+    if (v.mopFitted)
+    {
+        VacuumWidgets_modes(g_controls, full, &g_mode, paintPicks);
+    }
+    else
+    {
+        g_mode = "vacuum";
+    }
+    if (g_shownSuction)
+    {
+        if (g_suction == 0)
+            g_suction = g_shownSuction;
+        g_suctionBox = VacuumWidgets_suction(g_controls, full, &g_suction);
+    }
+    if (v.mopFitted)
+    {
+        if (g_water == 0)
+            g_water = g_shownWater ? g_shownWater : 2;
+        g_waterBox = VacuumWidgets_water(g_controls, full, &g_water);
+    }
+    g_start = Theme_actionButton(g_controls, "", full, 64, Tone::Accent, startRooms);
+    lv_obj_set_style_text_font(g_start, UI_FONT_L, 0);
+    paintPicks();
+    if (v.asking)
+        lv_obj_add_state(g_start, LV_STATE_DISABLED);
+}
+
+// "Every day 05:05  -  Kitchen, Hall"
+std::string summaryOf(const VacuumAutomation &a, const std::vector<VacuumRoom> &rooms)
+{
+    std::string names;
+    for (const VacuumRoom &room : rooms)
+    {
+        if (std::find(a.rooms.begin(), a.rooms.end(), room.id) != a.rooms.end())
+        {
+            names += (names.empty() ? "" : ", ") + room.name;
+        }
+    }
+    std::string text = a.mode == "mop"    ? LV_SYMBOL_TINT "  "
+                       : a.mode == "both" ? LV_SYMBOL_REFRESH " " LV_SYMBOL_TINT "  "
+                                          : LV_SYMBOL_REFRESH "  ";
+    text += VacuumModel_scheduleText(a);
+    if (!names.empty())
+    {
+        text += "  \xE2\x80\xA2  " + names;
+    }
+    return text;
+}
+
+void onScheduleSwitch(lv_obj_t *toggle, VacuumAutomation a)
+{
+    const bool on = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    if (on && a.time.empty())
+    {
+        // No time yet: the form asks for one.
+        lv_obj_remove_state(toggle, LV_STATE_CHECKED);
+        a.on = true;
+        VacuumEditor_open(a);
+        return;
+    }
+    a.on = on;
+    if (on && a.days == 0)
+    {
+        a.days = 127;
+    }
+    sent(VacuumClient_saveAutomation(a));
+}
+
+void addAutomation(const VacuumView &v, const VacuumAutomation &a, int32_t full)
+{
+    lv_obj_t *row = Theme_row(g_controls, full, LV_SIZE_CONTENT);
+    Theme_bgColor(row, UI_COL_SURFACE_ALT);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(row, 12, 0);
+    lv_obj_set_style_pad_all(row, 12, 0);
+    lv_obj_set_style_pad_gap(row, 12, 0);
+
+    lv_obj_t *text = Theme_column(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(text, 1);
+    lv_obj_set_style_pad_gap(text, 6, 0);
+    lv_obj_t *name = Theme_label(text, a.name.c_str(), UI_FONT_L, UI_COL_TEXT);
+    lv_obj_set_width(name, lv_pct(100));
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    lv_obj_t *summary = Theme_label(text, summaryOf(a, v.rooms).c_str(), UI_FONT_S, UI_COL_TEXT_DIM);
+    lv_obj_set_width(summary, lv_pct(100));
+    lv_label_set_long_mode(summary, LV_LABEL_LONG_WRAP);
+
+    if (!a.editable)
+    {
+        return; // it can be run (above) and read; there is nothing else to offer
+    }
+    lv_obj_t *toggle = lv_switch_create(row);
+    lv_obj_set_size(toggle, 76, 42);
+    if (a.on)
+    {
+        lv_obj_add_state(toggle, LV_STATE_CHECKED);
+    }
+    auto *copy = new VacuumAutomation(a);
+    lv_obj_add_event_cb(
+        toggle,
+        [](lv_event_t *e) {
+            onScheduleSwitch(lv_event_get_target_obj(e), *static_cast<VacuumAutomation *>(lv_event_get_user_data(e)));
+        },
+        LV_EVENT_VALUE_CHANGED, copy);
+    lv_obj_add_event_cb(
+        toggle, [](lv_event_t *e) { delete static_cast<VacuumAutomation *>(lv_event_get_user_data(e)); }, LV_EVENT_DELETE, copy);
+
+    const VacuumAutomation automation = a;
+    Theme_actionButton(row, LV_SYMBOL_EDIT, 56, 52, Tone::Neutral, [automation] { VacuumEditor_open(automation); });
+    Theme_actionButton(row, LV_SYMBOL_TRASH, 56, 52, Tone::Neutral, [automation] {
+        const std::string id = automation.id;
+        Modal_confirm("Delete automation?", "\"" + automation.name + "\" will be gone.", "Delete", Tone::Danger,
+                      [id] { sent(VacuumClient_deleteAutomation(id)); });
+    });
+}
+
+void addAutomations(const VacuumView &v, int32_t full)
+{
+    VacuumWidgets_heading(g_controls, "Automations");
+    for (const VacuumAutomation &a : v.automations)
+    {
+        addAutomation(v, a, full);
+    }
+    const auto own = std::count_if(v.automations.begin(), v.automations.end(),
+                                   [](const VacuumAutomation &a) { return a.editable; });
+    if (!v.rooms.empty() && own < kVacuumMaxOwnAutomations)
+    {
+        Theme_actionButton(g_controls, LV_SYMBOL_PLUS "   New automation", full, 56, Tone::Neutral,
+                           [] { VacuumEditor_open(VacuumAutomation()); });
+    }
+}
+
+// What can be done depends on what the robot is doing; rebuilt only when that changes.
 void buildControls(const VacuumView &v)
 {
     lv_obj_clean(g_controls);
-    const int32_t full = lv_obj_get_content_width(g_controls) > 0 ? lv_obj_get_content_width(g_controls) : 500;
-    if (v.phase == VacuumPhase::Offline || v.phase == VacuumPhase::NoData)
+    g_suctionBox = g_waterBox = g_start = nullptr;
+    g_shownRooms = v.rooms;
+    g_shownSuction = v.suction;
+    g_shownWater = v.water;
+    const int32_t full = lv_obj_get_content_width(g_controls) > 0 ? lv_obj_get_content_width(g_controls) : 760;
+    if (v.phase == VacuumPhase::Offline || v.phase == VacuumPhase::NoData || !v.controls)
     {
-        addNote(g_controls, "The panel shows it again as soon as it is back.");
-        return;
-    }
-    if (!v.controls)
-    {
-        addNote(g_controls, "Its bridge has the controls turned off, so this panel can only watch it.");
         return;
     }
     const bool canStart = v.phase == VacuumPhase::Docked || v.phase == VacuumPhase::Idle;
     const bool canStop = v.phase == VacuumPhase::Cleaning;
     const bool canHome = v.phase == VacuumPhase::Cleaning || v.phase == VacuumPhase::Paused || v.phase == VacuumPhase::Idle;
     lv_obj_t *button = nullptr;
-    if (canStart)
-    {
-        button = Theme_actionButton(g_controls, LV_SYMBOL_PLAY "   Clean the whole house", full, 64, Tone::Accent,
-                                    [] { sent(VacuumClient_clean()); });
-        lv_obj_set_style_text_font(button, UI_FONT_L, 0);
-        if (v.asking)
-            lv_obj_add_state(button, LV_STATE_DISABLED);
-    }
     if (canStop)
     {
-        button = Theme_actionButton(g_controls, LV_SYMBOL_STOP "   Stop", full, 64, Tone::Accent, [] { sent(VacuumClient_stop()); });
+        button = Theme_actionButton(g_controls, LV_SYMBOL_STOP "   Stop", full, 72, Tone::Accent, [] { sent(VacuumClient_stop()); });
         lv_obj_set_style_text_font(button, UI_FONT_L, 0);
         if (v.asking)
             lv_obj_add_state(button, LV_STATE_DISABLED);
     }
     if (canHome)
     {
-        button = Theme_actionButton(g_controls, LV_SYMBOL_HOME "   Send it home", full, 56,
+        button = Theme_actionButton(g_controls, LV_SYMBOL_HOME "   Send it home", full, 60,
                                     v.phase == VacuumPhase::Paused ? Tone::Accent : Tone::Neutral,
                                     [] { sent(VacuumClient_goHome()); });
-        lv_obj_set_style_text_font(button, UI_FONT_M, 0);
-        if (v.asking)
-            lv_obj_add_state(button, LV_STATE_DISABLED);
-    }
-    if (canStart && !v.rooms.empty())
-    {
-        button = Theme_actionButton(g_controls, LV_SYMBOL_LIST "   Choose rooms...", full, 64, Tone::Neutral,
-                                    [] { openRoomPicker(); });
         lv_obj_set_style_text_font(button, UI_FONT_L, 0);
         if (v.asking)
             lv_obj_add_state(button, LV_STATE_DISABLED);
     }
-    if (canStart && !v.scenes.empty())
+    if (canStart)
     {
-        addHeading(g_controls, "Saved routines", "From the Xiaomi app. Some of them mop.");
-        for (const std::string &scene : v.scenes)
+        addQuickRuns(v, full);
+        if (!v.rooms.empty())
         {
-            const std::string text = scene;
-            lv_obj_t *row = Theme_actionButton(g_controls, (LV_SYMBOL_RIGHT "   " + text).c_str(), full, 52, Tone::Neutral,
-                                               [text] { sent(VacuumClient_clean(text)); });
-            lv_obj_t *label = lv_obj_get_child(row, 0);
-            lv_obj_set_style_text_font(label, UI_FONT_M, 0);
-            lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
-            if (v.asking)
-                lv_obj_add_state(row, LV_STATE_DISABLED);
+            addRoomClean(v, full);
         }
     }
-    if (v.phase == VacuumPhase::Paused)
+    if (v.hasAutomations)
     {
-        addNote(g_controls, "It can't pick up the clean from here. Send it home, then start again when it is back.");
+        addAutomations(v, full);
     }
-    else if (v.phase == VacuumPhase::Returning)
-    {
-        addNote(g_controls, "Nothing to do: it is on its way back to the dock.");
-    }
-    else if (v.phase == VacuumPhase::Busy || v.phase == VacuumPhase::Error || v.phase == VacuumPhase::Unknown)
-    {
-        addNote(g_controls, "Controls come back once it is resting, cleaning or paused.");
-    }
-    addNote(g_controls, "Room names, schedules, suction and water are still set in the Xiaomi Home app.");
+}
+
+// Everything buildControls() draws from, as one string.
+std::string controlsKey(const VacuumView &v)
+{
+    std::string key = std::to_string(static_cast<int>(v.phase)) + (v.controls ? "c" : "-") + (v.asking ? "a" : "-") +
+                      (v.hasAutomations ? "h" : "-") + (v.mopFitted ? "m" : "-") + std::to_string(v.suction) +
+                      std::to_string(v.water);
+    for (const std::string &s : v.scenes)
+        key += "|" + s;
+    for (const VacuumRoom &r : v.rooms)
+        key += "|" + std::to_string(r.id) + r.name;
+    for (const VacuumAutomation &a : v.automations)
+        key += "|" + VacuumModel_automationJson(a) + (a.editable ? "e" : "-");
+    return key;
 }
 
 void refreshSheet()
@@ -355,11 +436,7 @@ void refreshSheet()
     paintBar(g_bar, v.battery, g_sheetPercent, g_sheetColour);
     lv_obj_set_style_opa(g_bar, v.battery < 0 ? LV_OPA_40 : LV_OPA_COVER, 0);
 
-    std::string key = std::to_string(static_cast<int>(v.phase)) + (v.controls ? "c" : "-") + (v.asking ? "a" : "-");
-    for (const std::string &s : v.scenes)
-        key += "|" + s;
-    for (const VacuumRoom &r : v.rooms)
-        key += "|" + std::to_string(r.id) + r.name;
+    const std::string key = controlsKey(v);
     if (key != g_controlsKey)
     {
         g_controlsKey = key;
@@ -452,7 +529,7 @@ void VacuumSheet_open()
     }
     ModalOptions options;
     options.title = "Robot vacuum";
-    options.size = ModalSize::Wide;
+    options.size = ModalSize::Sheet;
     options.onClosed = [] {
         if (g_sheetTimer)
         {
@@ -467,36 +544,55 @@ void VacuumSheet_open()
     g_sheetColour = 0;
     g_controlsKey.clear();
 
-    // Top: the picture, and beside it who it is, what it is doing and its battery.
+    // Top, kept short so the buttons are on the first screen: the picture, who it is and what it is doing, its battery.
     lv_obj_t *top = Theme_row(body, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_gap(top, 24, 0);
-    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(top, 18, 0);
     lv_obj_t *picture = lv_image_create(top);
-    lv_image_set_src(picture, &img_vacuum_large);
+    lv_image_set_src(picture, &img_vacuum_small);
 
     lv_obj_t *about = Theme_column(top, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(about, 1);
-    lv_obj_set_style_pad_gap(about, 8, 0);
-    g_name = Theme_label(about, "", UI_FONT_XL, UI_COL_TEXT);
-    g_headline = Theme_label(about, "", UI_FONT_L, UI_COL_TEXT);
+    lv_obj_set_style_pad_gap(about, 4, 0);
+    g_name = Theme_label(about, "", UI_FONT_S, UI_COL_TEXT_DIM);
+    g_headline = Theme_label(about, "", UI_FONT_XL, UI_COL_TEXT);
     g_detail = Theme_label(about, "", UI_FONT_M, UI_COL_TEXT_DIM);
     lv_obj_set_width(g_detail, lv_pct(100));
     lv_label_set_long_mode(g_detail, LV_LABEL_LONG_WRAP);
-    lv_obj_t *batteryRow = Theme_row(about, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_top(batteryRow, 8, 0);
-    Theme_label(batteryRow, "Battery", UI_FONT_S, UI_COL_TEXT_DIM);
-    lv_obj_t *spacer = lv_obj_create(batteryRow);
-    Theme_plain(spacer);
-    lv_obj_set_size(spacer, 1, 1);
-    lv_obj_set_flex_grow(spacer, 1);
-    g_battery = Theme_label(batteryRow, "", UI_FONT_M, UI_COL_TEXT);
-    g_bar = makeBar(about, lv_pct(100), 10);
+
+    lv_obj_t *power = Theme_column(top, 120, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_gap(power, 8, 0);
+    g_battery = Theme_label(power, "", UI_FONT_L, UI_COL_TEXT);
+    g_bar = makeBar(power, lv_pct(100), 10);
 
     g_controls = Theme_column(body, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_gap(g_controls, 12, 0);
-    lv_obj_set_style_pad_top(g_controls, 12, 0);
+    lv_obj_set_style_pad_top(g_controls, 6, 0);
     lv_obj_update_layout(body);
 
     refreshSheet();
     g_sheetTimer = lv_timer_create([](lv_timer_t *) { refreshSheet(); }, 400, nullptr);
+}
+
+void VacuumUi_announce(const VacuumNews &news)
+{
+    switch (news.kind)
+    {
+    case VacuumNews::Kind::Started:
+        Notify_keep(NotifySeverity::Info, news.robot + " started cleaning", news.text);
+        break;
+    case VacuumNews::Kind::Ended:
+        if (news.text == "Finished")
+        {
+            Notify_keep(NotifySeverity::Ok, news.robot + " finished cleaning");
+        }
+        else
+        {
+            Notify_keep(NotifySeverity::Warn, news.robot + " stopped cleaning", news.text);
+        }
+        break;
+    case VacuumNews::Kind::Error:
+        Notify_keep(NotifySeverity::Crit, news.robot + " needs a hand", news.text);
+        Alarm_show(news.robot + " needs a hand", news.text);
+        break;
+    }
 }

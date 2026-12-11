@@ -1,10 +1,13 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 #include <string>
 
-// What is left of the notification system: one line of feedback. The history, the notification centre, the bell, the live
-// banner, the toasts and the online/offline alerts are gone; "Reboot sent" and "No transport is connected" still need
-// somewhere to go, so a message appears in the status bar for a few seconds. LVGL task only.
+// Two things. Notify() is one line of feedback ("Reboot sent", "No transport is connected") in the status bar for a few
+// seconds, and nothing more. Notify_keep() is for things that happened while nobody may have been looking (the robot
+// finished, or got stuck): it also goes into a short list, opened from the bell in the status bar and on the resting
+// screen (UI/NotificationList). The list lives in memory only. LVGL task only.
 
 enum class NotifySeverity : uint8_t
 {
@@ -18,3 +21,23 @@ enum class NotifySeverity : uint8_t
 /// the same as before.
 void Notify(NotifySeverity severity, const std::string &source, const std::string &title,
             const std::string &body = std::string());
+
+struct Notice
+{
+    NotifySeverity severity;
+    std::string title;
+    std::string body;
+    time_t at; // wall clock; not meaningful before SNTP has set it
+};
+
+constexpr size_t kNoticesKept = 30;
+
+/// Notify(), and remember it in the list.
+void Notify_keep(NotifySeverity severity, const std::string &title, const std::string &body = std::string());
+
+size_t Notices_count();
+/// Newest first.
+const Notice &Notices_at(size_t index);
+size_t Notices_unread();
+void Notices_markRead();
+void Notices_clear();
