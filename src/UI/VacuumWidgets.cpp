@@ -18,23 +18,24 @@ lv_obj_t *wrapRow(lv_obj_t *parent, int32_t width)
     return row;
 }
 
-// "Off" and `count` steps in a row, exactly one lit: *level is 0 (off) .. count. `draw` fills step n (1-based).
+// "Off" (unless it cannot be) and `count` steps in a row, exactly one lit: *level is 0 (off) .. count. `draw` fills step n (1-based).
 lv_obj_t *levels(lv_obj_t *parent, int32_t width, const char *title, int count, int *level,
-                 void (*draw)(lv_obj_t *button, int n, int count), std::function<void()> changed)
+                 void (*draw)(lv_obj_t *button, int n, int count), std::function<void()> changed, bool canBeOff = true)
 {
+    const int first = canBeOff ? 0 : 1;
     lv_obj_t *box = Theme_column(parent, width, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_gap(box, 6, 0);
     Theme_label(box, title, UI_FONT_S, UI_COL_TEXT_DIM);
     lv_obj_t *row = wrapRow(box, width);
     auto buttons = std::make_shared<std::vector<lv_obj_t *>>();
-    for (int n = 0; n <= count; ++n)
+    for (int n = first; n <= count; ++n)
     {
-        lv_obj_t *button = Theme_actionButton(row, n == 0 ? "Off" : "", (width - count * kGap) / (count + 1), 60, Tone::Neutral,
-                                              [buttons, level, n, changed] {
+        lv_obj_t *button = Theme_actionButton(row, n == 0 ? "Off" : "", (width - (count - first) * kGap) / (count + 1 - first), 60, Tone::Neutral,
+                                              [buttons, level, n, first, changed] {
             *level = n;
             for (size_t i = 0; i < buttons->size(); ++i)
             {
-                VacuumWidgets_paintChoice((*buttons)[i], static_cast<int>(i) == *level);
+                VacuumWidgets_paintChoice((*buttons)[i], static_cast<int>(i) + first == *level);
             }
             if (changed)
             {
@@ -132,14 +133,14 @@ void VacuumWidgets_rooms(lv_obj_t *parent, int32_t width, const std::vector<Vacu
     }
 }
 
-lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed)
+lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed, bool canBeOff)
 {
-    return levels(parent, width, "Suction", 4, level, drawBars, std::move(changed));
+    return levels(parent, width, "Vacuum", 4, level, drawBars, std::move(changed), canBeOff);
 }
 
 lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed)
 {
-    return levels(parent, width, "Water", 3, level, drawDrops, std::move(changed));
+    return levels(parent, width, "Mop", 3, level, drawDrops, std::move(changed));
 }
 
 const char *VacuumWidgets_mode(int suction, int water)

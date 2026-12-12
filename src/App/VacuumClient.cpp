@@ -26,6 +26,8 @@ const char *const ResSuction = "vacuum:suction";
 const char *const ResWater = "vacuum:water_level";
 const char *const ResMop = "vacuum:mop_fitted";
 const char *const ResScenes = "vacuum:scenes";
+// TODO(review): misnamed, see VacuumView::lowConnectivity.
+const char *const ResLowConnectivity = "vacuum:low_connectivity";
 const char *const EvStarted = "vacuum:started";
 const char *const EvEnded = "vacuum:ended";
 const char *const EvFailed = "vacuum:failed";
@@ -366,6 +368,8 @@ VacuumView VacuumClient_view()
         v.water = water >= 1 && water <= 3 ? water : 0;
         const std::string mop = heard(address, ResMop);
         v.mopFitted = mop == "true" || mop == "1";
+        const std::string low = heard(address, ResLowConnectivity);
+        v.lowConnectivity = low == "true" || low == "1";
     }
 
     const bool offline = (device != nullptr && device->seenStatus && !device->online) || (haveState && vacState.isStale());
@@ -465,6 +469,10 @@ VacuumView VacuumClient_view()
         {
             g_askUnanswered = false;
         }
+    }
+    if (v.lowConnectivity && v.problem.empty())
+    {
+        v.detail = v.asking ? v.detail + " It is slow to answer." : "Slow to answer: what you ask may not work";
     }
     return v;
 }

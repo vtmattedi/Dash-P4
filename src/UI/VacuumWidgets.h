@@ -19,8 +19,9 @@ lv_obj_t *VacuumWidgets_heading(lv_obj_t *parent, const char *text);
 void VacuumWidgets_rooms(lv_obj_t *parent, int32_t width, const std::vector<VacuumRoom> &rooms, std::vector<int> *selected,
                          std::function<void()> changed);
 
-/// Suction: Off, then 1..4 rising bars. Returns the box (heading and buttons).
-lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed);
+/// Suction: Off (when there is a mop to use instead), then 1..4 rising bars. Returns the box (heading and buttons).
+lv_obj_t *VacuumWidgets_suction(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed,
+                                bool canBeOff = true);
 /// Water: Off, then 1..3 drops.
 lv_obj_t *VacuumWidgets_water(lv_obj_t *parent, int32_t width, int *level, std::function<void()> changed);
 /// The robot's mode word for the two levels: suction only vacuums, water only mops, both do both.

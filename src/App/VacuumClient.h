@@ -17,6 +17,7 @@
 //   vacuum:suction            int     1..4
 //   vacuum:water_level        int     0..3
 //   vacuum:mop_fitted         bool    the mop modes are offered only while true
+//   vacuum:low_connectivity   bool    the robot is slow to answer; commands may not reach it (name to be reviewed)
 //   vacuum:scenes             string  JSON array of names; used only when there are no automations (older bridge)
 //   vacuum:started            event   what it is cleaning
 //   vacuum:ended              event   why it ended
@@ -72,6 +73,8 @@ struct VacuumView
     int suction = 0;                 // 1..4, 0 the device does not say
     int water = 0;                   // 1..3, 0 off or the device does not say
     bool mopFitted = false;
+    // TODO(review): "low connectivity" is a misnomer: the robot missed the bridge's last polls.
+    bool lowConnectivity = false;
     std::string problem; // what is wrong, in a sentence; empty when nothing is
 };
 

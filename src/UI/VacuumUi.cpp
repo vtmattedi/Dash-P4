@@ -78,6 +78,8 @@ const char *shortState(const VacuumView &v)
         return "Asked...";
     if (!v.problem.empty())
         return "Needs a hand";
+    if (v.lowConnectivity)
+        return "Slow to answer";
     switch (v.phase)
     {
     case VacuumPhase::Unbound:
@@ -169,7 +171,7 @@ void paintPicks()
 {
     const size_t count = pickedRooms().size();
     const bool anything = g_suction > 0 || pickedWater() > 0;
-    std::string text = count == 0 ? "Pick a room" : g_mopFitted ? "Pick suction or water" : "Pick suction";
+    std::string text = count == 0 ? "Pick rooms" : "Pick vacuum or mop";
     if (count > 0 && anything)
     {
         text = LV_SYMBOL_PLAY "   Start: " + std::to_string(count) + (count == 1 ? " room" : " rooms");
@@ -194,9 +196,19 @@ void startRooms()
     sent(VacuumClient_cleanRooms(ids, VacuumWidgets_mode(suction, water), suction, water));
 }
 
-// One tap runs it: the whole house, then every saved automation.
-void addQuickRuns(const VacuumView &v, int32_t full)
+// One tap runs it: every routine.
+void addRoutines(const VacuumView &v, int32_t full)
 {
+    std::vector<std::string> names = v.scenes;
+    for (const VacuumAutomation &a : v.automations)
+    {
+        names.push_back(a.name);
+    }
+    if (names.empty())
+    {
+        return;
+    }
+    VacuumWidgets_heading(g_controls, "Routines");
     lv_obj_t *grid = Theme_row(g_controls, full, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_gap(grid, 10, 0);
@@ -212,12 +224,6 @@ void addQuickRuns(const VacuumView &v, int32_t full)
         if (v.asking)
             lv_obj_add_state(button, LV_STATE_DISABLED);
     };
-    add(LV_SYMBOL_HOME "  Whole house", Tone::Accent, [] { sent(VacuumClient_clean()); });
-    std::vector<std::string> names = v.scenes;
-    for (const VacuumAutomation &a : v.automations)
-    {
-        names.push_back(a.name);
-    }
     for (const std::string &name : names)
     {
         add(LV_SYMBOL_PLAY "  " + name, Tone::Neutral, [name] { sent(VacuumClient_clean(name)); });
@@ -226,12 +232,12 @@ void addQuickRuns(const VacuumView &v, int32_t full)
 
 void addRoomClean(const VacuumView &v, int32_t full)
 {
-    VacuumWidgets_heading(g_controls, "Clean some rooms");
+    VacuumWidgets_heading(g_controls, "Custom");
     VacuumWidgets_rooms(g_controls, full, v.rooms, &g_rooms, paintPicks);
     g_mopFitted = v.mopFitted;
     if (g_suction < 0)
         g_suction = g_shownSuction ? g_shownSuction : 2;
-    VacuumWidgets_suction(g_controls, full, &g_suction, paintPicks);
+    VacuumWidgets_suction(g_controls, full, &g_suction, paintPicks, v.mopFitted);
     if (v.mopFitted)
     {
         VacuumWidgets_water(g_controls, full, &g_water, paintPicks);
@@ -241,6 +247,17 @@ void addRoomClean(const VacuumView &v, int32_t full)
     paintPicks();
     if (v.asking)
         lv_obj_add_state(g_start, LV_STATE_DISABLED);
+}
+
+// The last resort, under everything that picks what to clean.
+void addWholeHouse(const VacuumView &v, int32_t full)
+{
+    lv_obj_t *button = Theme_actionButton(g_controls, LV_SYMBOL_HOME "   Clean the whole house", full, 60, Tone::Neutral,
+                                          [] { sent(VacuumClient_clean()); });
+    lv_obj_set_style_text_font(button, UI_FONT_L, 0);
+    lv_obj_set_style_margin_top(button, 12, 0);
+    if (v.asking)
+        lv_obj_add_state(button, LV_STATE_DISABLED);
 }
 
 // "Every day 05:05  -  Kitchen, Hall"
@@ -383,11 +400,12 @@ void buildControls(const VacuumView &v)
     }
     if (canStart)
     {
-        addQuickRuns(v, full);
+        addRoutines(v, full);
         if (!v.rooms.empty())
         {
             addRoomClean(v, full);
         }
+        addWholeHouse(v, full);
     }
     if (v.hasAutomations)
     {

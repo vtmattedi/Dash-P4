@@ -95,7 +95,7 @@ void save()
     }
     else if (a.suction <= 0 && a.water <= 0)
     {
-        wrong = "Pick suction or water";
+        wrong = "Pick vacuum or mop";
     }
     else if (g_scheduled && a.days == 0)
     {
@@ -184,10 +184,10 @@ void VacuumEditor_open(const VacuumAutomation &automation)
     VacuumWidgets_heading(body, "Rooms");
     VacuumWidgets_rooms(body, full, v.rooms, &g_draft.rooms, nullptr);
 
-    VacuumWidgets_heading(body, "How");
-    VacuumWidgets_suction(body, full, &g_draft.suction, nullptr);
+    const bool mops = v.mopFitted || g_draft.water > 0;
+    VacuumWidgets_suction(body, full, &g_draft.suction, nullptr, mops);
     // An automation that already mops keeps the choice even while the mop is off the robot.
-    if (v.mopFitted || g_draft.water > 0)
+    if (mops)
     {
         VacuumWidgets_water(body, full, &g_draft.water, nullptr);
     }
